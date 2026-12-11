@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 if [ -z "$UPDATE_REPO" ]; then echo "Set UPDATE_REPO=owner/repo first (your GitHub repository)."; exit 1; fi
-VER=$(sed -n 's/.*#define APP_VERSION "\(.*\)".*/\1/p' src/common.h)
+VER=$(sed -n 's/.*#define APP_VERSION *"\(.*\)".*/\1/p' src/common.h)
 UPDATE_REPO="$UPDATE_REPO" ./build.sh
 (cd build && sha256sum Loudmix.exe > Loudmix.exe.sha256 && cat Loudmix.exe.sha256)
 echo
