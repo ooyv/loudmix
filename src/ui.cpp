@@ -1,0 +1,1413 @@
+// Loudmix - user interface
+#include "ui.h"
+#include "widgets.h"
+#include "eqgraph.h"
+#include "presets.h"
+#include "updater.h"
+#include "imgui_internal.h"
+#include <shellapi.h>
+#include <commdlg.h>
+#include <cstdio>
+
+// Segoe MDL2 Assets / Segoe Fluent Icons (ship with Windows 10/11)
+#define I_MIC      ""
+#define I_MUTE     ""
+#define I_VOLUME   ""
+#define I_HEADPH   ""
+#define I_PLAY     ""
+#define I_STOP     ""
+#define I_DELETE   ""
+#define I_ADD      ""
+#define I_GLOBE    ""
+#define I_GAME     ""
+#define I_MUSIC    ""
+#define I_WARN     ""
+#define I_BOLT     ""
+#define I_PEOPLE   ""
+#define I_REFRESH  ""
+#define I_KEY      ""
+#define I_SETTINGS ""
+#define I_EMOJI    ""
+#define I_GRID     ""
+#define I_EQ       ""
+#define I_STAR     ""
+#define I_STARFILL ""
+#define I_SEARCH   ""
+#define I_SAVE     ""
+#define I_RECORD   ""
+#define I_DOWNLOAD ""
+#define I_PALETTE  ""
+#define I_ROBOT    ""
+#define I_INFO     ""
+#define I_CHECK    ""
+#define I_LOCK     ""
+#define I_SYNC     ""
+
+namespace {
+Engine* E = nullptr;
+UiPrefs* U = nullptr;
+HWND g_hwnd = nullptr;
+
+enum Page { PG_MIXER, PG_STUDIO, PG_FX, PG_SOUNDBOARD, PG_HOTKEYS, PG_SETTINGS, PG_COUNT };
+int g_page = PG_MIXER;
+
+int g_capture = -1;  // hotkey being recorded: 0..HK_COUNT-1, or 1000 for a clip
+std::shared_ptr<Clip> g_captureClip;
+bool g_captureArmed = false;
+std::vector<AudioAppInfo> g_appList;
+std::vector<DevInfo> g_micDevs, g_outDevs;
+int g_devVersionSeen = -1;
+std::string g_toast;
+double g_toastUntil = 0;
+int g_selBand = 4;
+int g_browseTab = 0;
+char g_search[64] = "";
+char g_saveName[48] = "";
+bool g_restart = false;
+double g_autoCheckAt = 0;
+char g_repoEdit[128] = "";
+
+float S(float v) { return v * g_scale; }
+bool g_erHeld = false;
+// right edge of the current window's content, as an x offset usable with SameLine()
+float RightX() { ImGuiWindow* w = ImGui::GetCurrentWindow(); return w->WorkRect.Max.x - w->Pos.x + w->Scroll.x; }
+void Toast(const std::string& s) { g_toast = s; g_toastUntil = ImGui::GetTime() + 4.5; }
+std::string Repo() { return U->updateRepo.empty() ? std::string(LOUDMIX_UPDATE_REPO) : U->updateRepo; }
+
+const char* AppIcon(const std::wstring& exe) {
+    static const wchar_t* browsers[] = {L"brave", L"chrome", L"firefox", L"msedge", L"opera", L"vivaldi", L"arc", L"zen"};
+    static const wchar_t* music[] = {L"spotify", L"music", L"itunes", L"vlc", L"foobar", L"aimp", L"winamp", L"tidal", L"deezer", L"mpc", L"potplayer"};
+    for (auto* b : browsers) if (exe.find(b) != std::wstring::npos) return I_GLOBE;
+    for (auto* m : music) if (exe.find(m) != std::wstring::npos) return I_MUSIC;
+    return I_GAME;
+}
+bool IsVoiceChatApp(const std::wstring& exe) {
+    static const wchar_t* vc[] = {L"discord", L"teamspeak", L"ts3client", L"mumble", L"skype", L"zoom", L"teams", L"guilded", L"element", L"telegram", L"whatsapp"};
+    for (auto* v : vc) if (exe.find(v) != std::wstring::npos) return true;
+    return false;
+}
+
+void InstallCable(const char* okMsg) {
+    std::string err;
+    if (LaunchVbCableSetup(g_hwnd, err)) Toast(okMsg);
+    else Toast(err);
+}
+
+// ------------------------------------------------------------------ hotkey recording
+void StartCapture(int which, std::shared_ptr<Clip> clip = nullptr) {
+    g_capture = which;
+    g_captureClip = clip;
+    g_captureArmed = false;
+}
+
+void PollCapture() {
+    if (g_capture < 0) return;
+    bool anyDown = false;
+    int got = 0;
+    for (int vk = 1; vk < 255; vk++) {
+        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL ||
+            vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN)
+            continue;
+        if (KeyDown(vk)) { anyDown = true; if (!got && vk != VK_LBUTTON && vk != VK_RBUTTON) got = vk; }
+    }
+    if (!g_captureArmed) { if (!anyDown) g_captureArmed = true; return; }
+    if (!got) return;
+    uint32_t h = 0;
+    if (got == VK_ESCAPE) { g_capture = -1; return; }
+    if (got != VK_BACK && got != VK_DELETE) h = HkPack(got, KeyDown(VK_CONTROL), KeyDown(VK_SHIFT), KeyDown(VK_MENU));
+    if (g_capture == 1000 && g_captureClip) g_captureClip->hotkey = h;
+    else if (g_capture < HK_COUNT) E->hk[g_capture] = h;
+    g_capture = -1;
+    g_captureClip.reset();
+}
+
+void HotkeyButton(const char* id, uint32_t value, int which, std::shared_ptr<Clip> clip = nullptr, float width = 0) {
+    bool rec = (g_capture == which) && (which != 1000 || g_captureClip == clip);
+    std::string label = rec ? std::string("Press a key...") : (std::string(I_KEY "  ") + HotkeyName(value));
+    label += "##";
+    label += id;
+    ImVec4 a = Acc1();
+    if (rec) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(a.x, a.y, a.z, 0.45f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(a.x, a.y, a.z, 0.55f));
+    }
+    if (ImGui::Button(label.c_str(), ImVec2(width, 0))) {
+        if (rec) g_capture = -1;
+        else StartCapture(which, clip);
+    }
+    if (rec) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("Click, then press the key (you can hold Ctrl/Shift/Alt).\nEsc cancels, Backspace clears.");
+}
+
+// ------------------------------------------------------------------ shared bits
+void PageHeader(const char* title, const char* subtitle) {
+    ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.75f);
+    ImGui::TextUnformatted(title);
+    ImGui::PopFont();
+    if (subtitle) Dim("%s", subtitle);
+    ImGui::Dummy(ImVec2(0, S(4)));
+}
+
+void LabeledSlider(const char* label, const char* id, std::atomic<float>& v, float lo, float hi, const char* fmt, float mul,
+                   float def, float meter = -1, bool* changed = nullptr) {
+    ImGui::TextColored(Col::dim, "%s", label);
+    if (CoolSliderA(id, v, lo, hi, fmt, mul, def, meter) && changed) *changed = true;
+}
+
+bool Segmented(const char* id, int* v, const char* const* labels, int n, float width = 0) {
+    ImGui::PushID(id);
+    float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
+    float bw = (w - S(4) * (n - 1)) / n;
+    bool changed = false;
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p0.x - S(3), p0.y - S(3)), ImVec2(p0.x + w + S(3), p0.y + ImGui::GetFrameHeight() + S(3)),
+                                              U32(Col::bg), S(10));
+    for (int i = 0; i < n; i++) {
+        if (i) ImGui::SameLine(0, S(4));
+        ImGui::PushID(i);
+        if (*v == i) {
+            if (AccentButton(labels[i], ImVec2(bw, 0))) {}
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            if (ImGui::Button(labels[i], ImVec2(bw, 0))) { *v = i; changed = true; }
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+bool BeginGrid(const char* id, int cols) {
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(6), S(6)));
+    bool r = ImGui::BeginTable(id, cols, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX);
+    if (!r) ImGui::PopStyleVar();
+    return r;
+}
+void EndGrid() { ImGui::EndTable(); ImGui::PopStyleVar(); }
+
+void MiniCurve(ImDrawList* dl, ImVec2 a, ImVec2 b, const EqBandDef* bands, ImVec4 col) {
+    Biquad bq[kBands];
+    bool act[kBands];
+    for (int i = 0; i < kBands; i++) { act[i] = BandActive(bands[i]); if (act[i]) DesignBand(bq[i], bands[i]); }
+    const int N = 48;
+    ImVec2 pts[N];
+    float h = b.y - a.y, mid = a.y + h * 0.5f;
+    for (int i = 0; i < N; i++) {
+        float t = (float)i / (N - 1);
+        float f = 20.0f * powf(1000.0f, t), db = 0;
+        for (int k = 0; k < kBands; k++) if (act[k]) db += bq[k].MagDb(f);
+        pts[i] = ImVec2(a.x + (b.x - a.x) * t, mid - Clamp(db, -15.0f, 15.0f) / 15.0f * h * 0.5f);
+    }
+    dl->AddLine(ImVec2(a.x, mid), ImVec2(b.x, mid), IM_COL32(255, 255, 255, 18));
+    dl->AddPolyline(pts, N, U32(col), S(1.8f));
+}
+
+void MarkPresetModified() { U->presetModified = true; }
+
+void ApplyNamedPreset(const MicPreset& p) {
+    ApplyPreset(*E, p);
+    U->currentPreset = p.name;
+    U->presetModified = false;
+    Toast("Preset: " + p.name);
+}
+
+bool IsFav(const std::string& name) {
+    for (auto& f : U->favs) if (f == name) return true;
+    return false;
+}
+void ToggleFav(const std::string& name) {
+    for (auto& f : U->favs) if (f == name) { f.clear(); return; }
+    for (auto& f : U->favs) if (f.empty()) { f = name; return; }
+    Toast("All 9 favorite slots are full. Remove one first.");
+}
+int FavCount() { int n = 0; for (auto& f : U->favs) if (!f.empty()) n++; return n; }
+
+// ------------------------------------------------------------------ sidebar
+bool NavItem(const char* icon, const char* label, bool active, const char* badge = nullptr) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    float wdt = ImGui::GetContentRegionAvail().x, h = S(40);
+    ImVec2 p = w->DC.CursorPos;
+    ImGui::PushID(label);
+    bool clicked = ImGui::InvisibleButton("nav", ImVec2(wdt, h));
+    bool hov = ImGui::IsItemHovered();
+    ImGui::PopID();
+    ImDrawList* dl = w->DrawList;
+    ImVec4 a1 = Acc1();
+    if (active) {
+        int v0 = dl->VtxBuffer.Size;
+        dl->AddRectFilled(p, ImVec2(p.x + wdt, p.y + h), IM_COL32_WHITE, S(10));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, p, ImVec2(p.x + wdt, p.y), U32(a1, 0.28f), U32(Acc2(), 0.06f));
+        dl->AddRectFilled(ImVec2(p.x, p.y + S(10)), ImVec2(p.x + S(3), p.y + h - S(10)), U32(a1), S(2));
+    } else if (hov) {
+        dl->AddRectFilled(p, ImVec2(p.x + wdt, p.y + h), U32(Col::card), S(10));
+    }
+    float ty = p.y + (h - ImGui::GetFontSize()) * 0.5f;
+    dl->AddText(ImVec2(p.x + S(16), ty), U32(active ? Lerp4(a1, ImVec4(1, 1, 1, 1), 0.3f) : Col::dim), icon);
+    ImGui::PushFont(g_fontBold, 0.0f);
+    dl->AddText(ImVec2(p.x + S(46), ty), U32(active ? Col::text : Lerp4(Col::dim, Col::text, 0.35f)), label);
+    ImGui::PopFont();
+    if (badge) {
+        ImVec2 ts = ImGui::CalcTextSize(badge);
+        ImVec2 b0(p.x + wdt - ts.x - S(22), p.y + (h - ts.y) / 2 - S(2)), b1(p.x + wdt - S(8), p.y + (h + ts.y) / 2 + S(2));
+        dl->AddRectFilled(b0, b1, U32(Col::red), S(8));
+        dl->AddText(ImVec2(b0.x + S(7), b0.y + S(2)), IM_COL32_WHITE, badge);
+    }
+    return clicked;
+}
+
+void DrawEarrapeButton(float width, float height) {
+    Params& p = E->p;
+    bool on = p.EarrapeOn();
+    float t = (float)ImGui::GetTime();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    ImVec2 pos = w->DC.CursorPos;
+    ImGui::InvisibleButton("##earrape", ImVec2(width, height));
+    bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+    if (act) g_erHeld = true;
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) p.earrapeToggle = !p.earrapeToggle;
+    ImDrawList* dl = w->DrawList;
+    ImVec2 end(pos.x + width, pos.y + height);
+    float r = S(12);
+    if (on) {
+        float pulse = 0.5f + 0.5f * sinf(t * 12.0f);
+        dl->AddRectFilled(ImVec2(pos.x - S(4), pos.y - S(4)), ImVec2(end.x + S(4), end.y + S(4)), U32(Col::red, 0.15f + 0.25f * pulse), r + S(4));
+    }
+    int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(pos, end, IM_COL32_WHITE, r);
+    ImVec4 c0 = on ? HexCol(0xFF2D55) : (hov ? HexCol(0x5A1E2E) : HexCol(0x3A1622));
+    ImVec4 c1 = on ? HexCol(0xFF8A00) : (hov ? HexCol(0x4A1A40) : HexCol(0x2A1430));
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, pos, end, U32(c0), U32(c1));
+    if (!on) dl->AddRect(pos, end, U32(Col::red, 0.45f), r, S(1.2f));
+    ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.15f);
+    const char* label = p.earrapeToggle ? I_BOLT " LOCKED" : I_BOLT " EARRAPE";
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    float shake = on ? sinf(t * 70.0f) * S(1.2f) : 0.0f;
+    dl->AddText(ImVec2(pos.x + (width - ts.x) / 2 + shake, pos.y + (height - ts.y) / 2), IM_COL32_WHITE, label);
+    ImGui::PopFont();
+    if (hov && !act)
+        ImGui::SetTooltip("Hold to blast your mic. Right-click to lock it on/off.\nStyle and power are in Voice FX.");
+}
+
+void DrawSidebar(float width) {
+    Params& p = E->p;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Col::side);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(14), S(16)));
+    ImGui::BeginChild("##side", ImVec2(width, 0), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 c = ImGui::GetCursorScreenPos();
+    float logo = S(38);
+    DrawLogoMark(dl, ImVec2(c.x + logo / 2 + S(4), c.y + logo / 2), logo);
+    ImGui::SetCursorScreenPos(ImVec2(c.x + logo + S(14), c.y + S(1)));
+    ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.35f);
+    ImGui::TextColored(Acc1(), "LOUD");
+    ImGui::SameLine(0, 0);
+    ImGui::TextUnformatted("MIX");
+    ImGui::PopFont();
+    ImGui::SetCursorScreenPos(ImVec2(c.x, c.y + logo + S(18)));
+
+    UpdateStatus us = UpdaterGet();
+    const char* upBadge = (us.state == UP_AVAILABLE || us.state == UP_READY) ? "NEW" : nullptr;
+    struct { const char* icon; const char* label; } nav[PG_COUNT] = {
+        {I_VOLUME, "Mixer"}, {I_EQ, "Mic Studio"}, {I_EMOJI, "Voice FX"}, {I_GRID, "Soundboard"}, {I_KEY, "Hotkeys"}, {I_SETTINGS, "Settings"}};
+    for (int i = 0; i < PG_COUNT; i++)
+        if (NavItem(nav[i].icon, nav[i].label, g_page == i, i == PG_SETTINGS ? upBadge : nullptr)) g_page = i;
+
+    // bottom: mic status, mute, earrape
+    float bottomH = S(196);
+    float avail = ImGui::GetContentRegionAvail().y;
+    if (avail > bottomH) ImGui::Dummy(ImVec2(0, avail - bottomH));
+    float wdt = ImGui::GetContentRegionAvail().x;
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Col::card);
+    ImGui::BeginChild("##micstat", ImVec2(wdt, S(92)), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+    const char* st;
+    ImVec4 sc;
+    if (p.micMute) { st = "Muted"; sc = Col::red; }
+    else if (p.micMode == MM_PTT && !p.pttHeld) { st = "Push-to-talk"; sc = Col::dim; }
+    else if (p.talking) { st = "Talking"; sc = Col::green; }
+    else { st = "Mic on"; sc = Col::dim; }
+    ImGui::TextColored(sc, I_MIC);
+    ImGui::SameLine();
+    ImGui::TextUnformatted(st);
+    ImGui::SameLine(RightX() - ImGui::GetFrameHeight());
+    if (IconButton(p.micMute ? I_MUTE : I_MIC, "sidemute", p.micMute ? "Unmute mic" : "Mute mic", p.micMute, Col::red)) p.micMute = !p.micMute;
+    ImVec2 m0 = ImGui::GetCursorScreenPos();
+    float mn = MeterNorm(&p.micLevel, p.micLevel);
+    MeterBar(m0, ImVec2(m0.x + ImGui::GetContentRegionAvail().x, m0.y + S(5)), mn);
+    ImGui::Dummy(ImVec2(0, S(9)));
+    if (E->friendsOk) ImGui::TextColored(Col::green, I_PEOPLE "  Virtual mic live");
+    else {
+        ImGui::TextColored(Col::warn, I_WARN);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(E->cableInstalled ? "Virtual mic off" : "Install virtual mic")) {
+            if (E->cableInstalled) g_page = PG_SETTINGS;
+            else InstallCable("In the VB-CABLE window click \"Install Driver\". Restart your PC if it asks.");
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    DrawEarrapeButton(wdt, S(58));
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+// ------------------------------------------------------------------ update banner
+void DrawUpdateBanner() {
+    UpdateStatus us = UpdaterGet();
+    if (us.state != UP_AVAILABLE && us.state != UP_DOWNLOADING && us.state != UP_READY) return;
+    ImVec4 a = Acc1();
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(a.x, a.y, a.z, 0.14f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(16), S(10)));
+    ImGui::BeginChild("##upd", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(a, I_DOWNLOAD);
+    ImGui::SameLine();
+    if (us.state == UP_AVAILABLE) {
+        ImGui::Text("Loudmix %s is out. Update in place - your settings, apps and sounds are kept.", us.latest.c_str());
+        ImGui::SameLine(RightX() - S(130));
+        if (AccentButton("Update now", ImVec2(S(130), 0))) UpdaterInstall();
+    } else if (us.state == UP_DOWNLOADING) {
+        ImGui::Text("Downloading Loudmix %s...  %.0f%%", us.latest.c_str(), us.progress * 100);
+    } else {
+        ImGui::Text("Loudmix %s is installed. Restart to use it.", us.latest.c_str());
+        ImGui::SameLine(RightX() - S(130));
+        if (AccentButton("Restart now", ImVec2(S(130), 0))) g_restart = true;
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+// ================================================================== MIXER
+void SourceRow(const char* icon, ImVec4 iconCol, const char* name, const char* status, ImVec4 statusCol) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float r = S(19);
+    ImVec2 c(p.x + r, p.y + r + S(2));
+    dl->AddCircleFilled(c, r, U32(iconCol, 0.16f), 32);
+    ImVec2 ts = ImGui::CalcTextSize(icon);
+    dl->AddText(ImVec2(c.x - ts.x / 2, c.y - ts.y / 2 + S(1)), U32(iconCol), icon);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + r * 2 + S(12), p.y));
+    ImGui::BeginGroup();
+    ImGui::PushFont(g_fontBold, 0.0f);
+    ImGui::TextUnformatted(name);
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, statusCol);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + S(170));
+    ImGui::TextUnformatted(status);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    ImGui::EndGroup();
+}
+
+void DrawMixer() {
+    Params& p = E->p;
+    std::vector<std::shared_ptr<AppSource>> apps;
+    std::wstring micName;
+    {
+        LockS l(E->lock);
+        apps = E->apps;
+        micName = E->micName;
+    }
+    PageHeader("Mixer", "Pick what your friends hear. FRIENDS = their volume, YOU = your own. They are independent.");
+
+    CardBegin("##sources", nullptr);
+    ImGuiTableFlags tf = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(10), S(12)));
+    ImGui::PushStyleColor(ImGuiCol_TableBorderLight, Col::border);
+    if (ImGui::BeginTable("src", 4, tf)) {
+        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, S(250));
+        ImGui::TableSetupColumn("Friends", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("You", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, S(82));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); SmallCaps("SOURCE");
+        ImGui::TableNextColumn(); SmallCaps(I_PEOPLE "  FRIENDS HEAR");
+        ImGui::TableNextColumn(); SmallCaps(I_HEADPH "  YOU HEAR");
+        ImGui::TableNextColumn();
+
+        // microphone
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        std::string ms = E->micOk ? ToUtf8(micName) : std::string("no microphone found");
+        SourceRow(I_MIC, Acc1(), "Microphone", ms.c_str(), Col::dim);
+        float micMeter = MeterNorm(&p.micLevel, p.micLevel);
+        ImGui::TableNextColumn();
+        CoolSliderA("##micF", p.micFriends, 0, 2, "%.0f%%", 100, 1.0f, micMeter);
+        ImGui::TableNextColumn();
+        CoolSliderA("##micM", p.micMe, 0, 2, "%.0f%%", 100, 0.0f);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Hear yourself (sidetone). Keep at 0%% if you don't want it.");
+        ImGui::TableNextColumn();
+        if (IconButton(p.micMute ? I_MUTE : I_MIC, "micmute", p.micMute ? "Unmute mic" : "Mute mic", p.micMute, Col::red)) p.micMute = !p.micMute;
+
+        for (auto& a : apps) {
+            if (a->removed) continue;
+            ImGui::PushID(a.get());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            int st = a->state;
+            const char* status;
+            ImVec4 sc;
+            if (st == 1 && a->winMuted) { status = "Muted in Windows - friends hear nothing"; sc = Col::warn; }
+            else if (st == 1) { status = "Live"; sc = Col::green; }
+            else if (st == 2) { status = "Can't capture this app"; sc = Col::red; }
+            else { status = "Not running - connects when it starts"; sc = Col::dim; }
+            std::string nm = ToUtf8(a->display);
+            SourceRow(AppIcon(a->exe), Acc2(), nm.c_str(), status, sc);
+            float m = MeterNorm(a.get(), a->level);
+            ImGui::TableNextColumn();
+            CoolSliderA("##f", a->friends, 0, 2, "%.0f%%", 100, 1.0f, a->mute ? 0.0f : m);
+            ImGui::TableNextColumn();
+            if (CoolSliderA("##m", a->me, 0, 1, "%.0f%%", 100, 1.0f)) a->meDirty = true;
+            ImGui::TableNextColumn();
+            if (IconButton(a->mute ? I_MUTE : I_VOLUME, "am", a->mute ? "Friends can't hear this app (click to unmute)" : "Mute this app for friends", a->mute, Col::red))
+                a->mute = !a->mute;
+            ImGui::SameLine(0, S(6));
+            if (IconButton(I_DELETE, "rm", "Remove from mix")) E->RemoveApp(a);
+            ImGui::PopID();
+        }
+
+        // soundboard
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        SourceRow(I_GRID, Col::warn, "Soundboard", "sounds from the Soundboard page", Col::dim);
+        float sbm = MeterNorm(&p.sbLevel, p.sbLevel);
+        ImGui::TableNextColumn();
+        CoolSliderA("##sbF", p.sbFriends, 0, 2, "%.0f%%", 100, 1.0f, sbm);
+        ImGui::TableNextColumn();
+        CoolSliderA("##sbM", p.sbMe, 0, 2, "%.0f%%", 100, 1.0f);
+        ImGui::TableNextColumn();
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (AccentButton(I_ADD "  Add app (Brave, Spotify, a game...)")) {
+        g_appList = ListAudioApps(true);
+        ImGui::OpenPopup("Add an app");
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(Col::dim, "Its sound goes into your mic. You still hear it normally.");
+
+    ImGui::SetNextWindowSize(ImVec2(S(500), S(460)), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Add an app", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+        if (GhostButton(I_REFRESH "  Refresh")) g_appList = ListAudioApps(true);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(Col::dim, "Apps playing sound are listed first.");
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, Col::bg);
+        ImGui::BeginChild("list", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() + S(4))), ImGuiChildFlags_AlwaysUseWindowPadding);
+        bool header2 = false;
+        if (!g_appList.empty() && g_appList[0].playing) SmallCaps("PLAYING SOUND NOW", Col::green);
+        for (size_t i = 0; i < g_appList.size(); i++) {
+            auto& info = g_appList[i];
+            if (!info.playing && !header2) { header2 = true; SmallCaps("OTHER OPEN APPS"); }
+            ImGui::PushID((int)i);
+            std::string label = std::string(AppIcon(info.exe)) + "   " + ToUtf8(info.display);
+            if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(0, S(26)))) {
+                E->AddApp(info.exe, info.display);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            ImGui::TextColored(Col::dim, "%s", ToUtf8(info.exe).c_str());
+            if (IsVoiceChatApp(info.exe)) { ImGui::SameLine(); ImGui::TextColored(Col::warn, I_WARN " friends would hear themselves"); }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        if (GhostButton("Cancel", ImVec2(S(120), 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (BeginGrid("masters", 2)) {
+        ImGui::TableNextColumn();
+        CardBegin("##fm", "Everything friends hear", nullptr, I_PEOPLE);
+        CoolSliderA("##fmv", p.friendsMaster, 0, 2, "%.0f%%", 100, 1.0f, MeterNorm(&p.friendsLevel, p.friendsLevel));
+        CardEnd();
+        ImGui::TableNextColumn();
+        CardBegin("##mm", "Everything Loudmix plays to you", nullptr, I_HEADPH);
+        CoolSliderA("##mmv", p.meMaster, 0, 2, "%.0f%%", 100, 1.0f, MeterNorm(&p.meLevel, p.meLevel));
+        CardEnd();
+        EndGrid();
+    }
+}
+
+// ================================================================== MIC STUDIO
+void DrawSaveModal() {
+    ImGui::SetNextWindowSize(ImVec2(S(380), 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Save preset", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(Col::dim, "Saves the current EQ, compressor and pitch.");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(S(340));
+        bool enter = ImGui::InputTextWithHint("##pn", "Preset name", g_saveName, sizeof(g_saveName), ImGuiInputTextFlags_EnterReturnsTrue);
+        std::string name = g_saveName;
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        MicPreset* existing = name.empty() ? nullptr : FindPreset(name);
+        bool clash = existing && existing->builtin;
+        if (clash) ImGui::TextColored(Col::warn, "That name belongs to a built-in preset.");
+        else if (existing) ImGui::TextColored(Col::dim, "Overwrites your preset with this name.");
+        ImGui::BeginDisabled(name.empty() || clash);
+        if (AccentButton("Save", ImVec2(S(120), 0)) || (enter && !name.empty() && !clash)) {
+            MicPreset pr = CaptureCurrent(*E, name);
+            if (existing) *existing = pr;
+            else Presets().push_back(pr);
+            U->currentPreset = name;
+            U->presetModified = false;
+            Toast("Saved preset \"" + name + "\"");
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (GhostButton("Cancel", ImVec2(S(120), 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+bool PresetCard(MicPreset& pr, float w, float h) {
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImDrawList* dl = win->DrawList;
+    ImVec2 p = win->DC.CursorPos;
+    ImGui::PushID(pr.name.c_str());
+    ImGui::SetNextItemAllowOverlap();
+    bool clicked = ImGui::InvisibleButton("card", ImVec2(w, h));
+    bool hov = ImGui::IsItemHovered();
+    bool current = pr.name == U->currentPreset;
+    ImVec2 e(p.x + w, p.y + h);
+    dl->AddRectFilled(p, e, U32(hov ? Col::card2 : Col::card), S(12));
+    if (current) dl->AddRect(p, e, U32(Acc1()), S(12), S(2));
+    MiniCurve(dl, ImVec2(p.x + S(14), p.y + h - S(48)), ImVec2(e.x - S(14), e.y - S(12)), pr.bands, current ? Acc1() : Lerp4(Acc2(), Col::dim, 0.3f));
+    ImGui::PushFont(g_fontBold, 0.0f);
+    dl->PushClipRect(p, ImVec2(e.x - S(40), e.y), true);
+    dl->AddText(ImVec2(p.x + S(14), p.y + S(12)), U32(Col::text), pr.name.c_str());
+    dl->PopClipRect();
+    ImGui::PopFont();
+    dl->PushClipRect(p, ImVec2(e.x - S(10), e.y), true);
+    std::string sub = pr.desc;
+    if (pr.pitch != 0) { char b[24]; snprintf(b, sizeof(b), "  (%+.0f st)", pr.pitch); sub += b; }
+    dl->AddText(ImVec2(p.x + S(14), p.y + S(34)), U32(Col::dim), sub.c_str());
+    dl->PopClipRect();
+    if (!pr.builtin) {
+        const char* tag = "MINE";
+        ImVec2 ts = ImGui::CalcTextSize(tag);
+        dl->AddRectFilled(ImVec2(p.x + S(14), p.y + S(56)), ImVec2(p.x + S(22) + ts.x, p.y + S(58) + ts.y), U32(Acc2(), 0.25f), S(5));
+        dl->AddText(ImVec2(p.x + S(18), p.y + S(57)), U32(Acc2()), tag);
+    }
+    // star
+    bool fav = IsFav(pr.name);
+    float bs = S(28);
+    ImGui::SetCursorScreenPos(ImVec2(e.x - bs - S(8), p.y + S(8)));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, fav ? Col::warn : Col::dim);
+    if (ImGui::Button(fav ? I_STARFILL "##fav" : I_STAR "##fav", ImVec2(bs, bs))) ToggleFav(pr.name);
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(fav ? "Remove from favorites" : "Add to favorites");
+    bool deleted = false;
+    if (!pr.builtin) {
+        ImGui::SetCursorScreenPos(ImVec2(e.x - bs - S(8), p.y + S(8) + bs));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, Col::dim);
+        if (ImGui::Button(I_DELETE "##del", ImVec2(bs, bs))) deleted = true;
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete this preset");
+    }
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(w, h));
+    ImGui::PopID();
+    if (deleted) {
+        std::string n = pr.name;
+        for (auto& f : U->favs) if (f == n) f.clear();
+        auto& v = Presets();
+        for (size_t i = 0; i < v.size(); i++) if (v[i].name == n && !v[i].builtin) { v.erase(v.begin() + i); break; }
+        if (U->currentPreset == n) U->presetModified = true;
+        Toast("Deleted \"" + n + "\"");
+        return false;
+    }
+    if (clicked) ApplyNamedPreset(pr);
+    return clicked;
+}
+
+void DrawBrowseModal() {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.82f, vp->WorkSize.y * 0.84f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, Col::bg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(22), S(18)));
+    bool open = true;
+    if (ImGui::BeginPopupModal("Browse presets", &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.5f);
+        ImGui::TextUnformatted("Browse presets");
+        ImGui::PopFont();
+        ImGui::SameLine(RightX() - ImGui::GetFrameHeight());
+        if (IconButton("", "close", "Close")) ImGui::CloseCurrentPopup();
+        auto& all = Presets();
+        int nBuilt = 0, nMine = 0;
+        for (auto& p : all) (p.builtin ? nBuilt : nMine)++;
+        if (Pill("All", g_browseTab == 0, (int)all.size())) g_browseTab = 0;
+        ImGui::SameLine();
+        if (Pill("Built-in", g_browseTab == 1, nBuilt)) g_browseTab = 1;
+        ImGui::SameLine();
+        if (Pill("Favorites", g_browseTab == 2, FavCount())) g_browseTab = 2;
+        ImGui::SameLine();
+        if (Pill("My presets", g_browseTab == 3, nMine)) g_browseTab = 3;
+        ImGui::SameLine(0, S(20));
+        ImGui::SetNextItemWidth(S(220));
+        ImGui::InputTextWithHint("##search", I_SEARCH "  Search", g_search, sizeof(g_search));
+        ImGui::SameLine(RightX() - S(170));
+        if (AccentButton(I_ADD "  Save current", ImVec2(S(170), 0))) {
+            snprintf(g_saveName, sizeof(g_saveName), "%s", U->presetModified || FindPreset(U->currentPreset) == nullptr ? "My preset" : U->currentPreset.c_str());
+            ImGui::OpenPopup("Save preset");
+        }
+        DrawSaveModal();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::BeginChild("##grid", ImVec2(0, 0));
+        std::string q = g_search;
+        for (auto& ch : q) ch = (char)tolower((unsigned char)ch);
+        float avail = ImGui::GetContentRegionAvail().x, sp = S(12);
+        int cols = std::max(1, (int)((avail + sp) / (S(220) + sp)));
+        float cw = (avail - sp * (cols - 1)) / cols, ch = S(130);
+        int col = 0, shown = 0;
+        std::vector<std::string> names;  // copy: a card may delete itself
+        for (auto& p : all) names.push_back(p.name);
+        for (auto& n : names) {
+            MicPreset* p = FindPreset(n);
+            if (!p) continue;
+            if (g_browseTab == 1 && !p->builtin) continue;
+            if (g_browseTab == 2 && !IsFav(p->name)) continue;
+            if (g_browseTab == 3 && p->builtin) continue;
+            if (!q.empty()) {
+                std::string ln = p->name + " " + p->desc;
+                for (auto& c : ln) c = (char)tolower((unsigned char)c);
+                if (ln.find(q) == std::string::npos) continue;
+            }
+            if (col) ImGui::SameLine(0, sp);
+            if (PresetCard(*p, cw, ch)) ImGui::CloseCurrentPopup();
+            col = (col + 1) % cols;
+            shown++;
+        }
+        if (!shown) {
+            ImGui::Dummy(ImVec2(0, S(30)));
+            Dim(g_browseTab == 2 ? "No favorites yet. Click the star on any preset." :
+                g_browseTab == 3 ? "You haven't saved a preset yet. Tune the EQ, then press \"Save current\"." : "Nothing matches your search.");
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
+void DrawPresetCard() {
+    Params& p = E->p;
+    CardBegin("##preset", "Voice preset", nullptr, I_MIC);
+    ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.45f);
+    ImGui::TextUnformatted(U->currentPreset.c_str());
+    ImGui::PopFont();
+    if (U->presetModified) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextColored(Col::warn, "(edited)"); }
+    if (MicPreset* cur = FindPreset(U->currentPreset)) Dim("%s", cur->desc.c_str());
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (AccentButton(I_GRID "  Browse presets")) ImGui::OpenPopup("Browse presets");
+    ImGui::SameLine();
+    if (GhostButton(I_SAVE "  Save")) {
+        snprintf(g_saveName, sizeof(g_saveName), "%s", (FindPreset(U->currentPreset) && FindPreset(U->currentPreset)->builtin) ? "My preset" : U->currentPreset.c_str());
+        ImGui::OpenPopup("Save preset");
+    }
+    ImGui::SameLine();
+    if (GhostButton(I_REFRESH "  Reset")) {
+        if (MicPreset* cur = FindPreset(U->currentPreset)) ApplyNamedPreset(*cur);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Undo your edits and reload this preset");
+    DrawBrowseModal();
+    DrawSaveModal();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    char favHdr[32];
+    snprintf(favHdr, sizeof(favHdr), "FAVORITES (%d/9)", FavCount());
+    SmallCaps(favHdr);
+    float avail = ImGui::GetContentRegionAvail().x, sp = S(6);
+    float fw = (avail - sp * 2) / 3;
+    for (int i = 0; i < 9; i++) {
+        if (i % 3) ImGui::SameLine(0, sp);
+        ImGui::PushID(i);
+        const std::string& f = U->favs[i];
+        if (!f.empty() && FindPreset(f)) {
+            bool cur = f == U->currentPreset;
+            if (cur) {
+                if (AccentButton(f.c_str(), ImVec2(fw, 0))) {}
+            } else if (GhostButton(f.c_str(), ImVec2(fw, 0))) {
+                ApplyNamedPreset(*FindPreset(f));
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) U->favs[i].clear();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Click to load. Right-click to remove.");
+        } else {
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(fw, ImGui::GetFrameHeight()));
+            ImGui::GetWindowDrawList()->AddRect(p0, ImVec2(p0.x + fw, p0.y + ImGui::GetFrameHeight()), U32(Col::border), S(8), S(1.2f));
+        }
+        ImGui::PopID();
+    }
+
+    // mic test
+    ImGui::Dummy(ImVec2(0, S(6)));
+    SmallCaps("TEST YOUR MIC");
+    int ts = p.testState;
+    float bw = (avail - sp) / 2;
+    if (ts == TS_RECORDING) {
+        ImGui::PushStyleColor(ImGuiCol_Button, Col::red);
+        if (ImGui::Button(I_STOP "  Stop recording", ImVec2(bw, 0))) E->TestPlay();
+        ImGui::PopStyleColor();
+    } else if (GhostButton(I_RECORD "  Record 8 s", ImVec2(bw, 0))) {
+        E->TestRecord();
+    }
+    ImGui::SameLine(0, sp);
+    if (ts == TS_PLAYING) {
+        if (GhostButton(I_STOP "  Stop", ImVec2(bw, 0))) E->TestStop();
+    } else {
+        ImGui::BeginDisabled(ts == TS_RECORDING);
+        if (GhostButton(I_PLAY "  Play back", ImVec2(bw, 0))) E->TestPlay();
+        ImGui::EndDisabled();
+    }
+    ImVec2 b0 = ImGui::GetCursorScreenPos();
+    float prog = ts == TS_IDLE ? 0.0f : p.testProgress.load();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(b0, ImVec2(b0.x + avail, b0.y + S(5)), U32(Col::track), S(3));
+    if (prog > 0) dl->AddRectFilled(b0, ImVec2(b0.x + avail * prog, b0.y + S(5)), U32(ts == TS_RECORDING ? Col::red : Acc1()), S(3));
+    ImGui::Dummy(ImVec2(0, S(8)));
+    Dim(ts == TS_RECORDING ? "Recording... talk now." : ts == TS_PLAYING ? "Playing in your headphones - this is what friends hear." :
+        "Records your processed voice, then plays it to you.");
+    CardEnd();
+}
+
+void DrawEqCard() {
+    Params& p = E->p;
+    CardBegin("##eq", "Equalizer", &p.eqOn, nullptr);
+    float graphH = std::max(S(250), std::min(S(340), ImGui::GetContentRegionAvail().x * 0.42f));
+    if (DrawEqGraph(*E, graphH, g_selBand)) MarkPresetModified();
+
+    // selected band editor
+    int b = std::max(0, std::min(g_selBand, kBands - 1));
+    EqBandParams& bp = p.eq[b];
+    ImGui::Dummy(ImVec2(0, S(2)));
+    static const uint32_t cols[kBands] = {0x9B5CFF, 0x5B6CFF, 0xFF4FB8, 0xFF5B5B, 0xFF8A3D, 0xFFC23D, 0xB6F23D, 0x2EE6A0, 0x2ED6E6, 0x3DA8FF};
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(HexCol(cols[b]), "●");
+    ImGui::SameLine();
+    ImGui::PushFont(g_fontBold, 0.0f);
+    ImGui::Text("Band %d", b + 1);
+    ImGui::PopFont();
+    ImGui::SameLine(0, S(16));
+    bool on = bp.on;
+    if (ToggleSwitch("##bandon", &on)) { bp.on = on; p.eqVersion++; MarkPresetModified(); }
+    ImGui::SameLine(0, S(16));
+    ImGui::SetNextItemWidth(S(140));
+    int type = bp.type;
+    if (ImGui::Combo("##btype", &type, kBandTypeNames, BT_COUNT)) { bp.type = type; p.eqVersion++; MarkPresetModified(); }
+    float chipsW = kBands * S(29) + S(16) + S(110) + S(10);
+    if (RightX() - (ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x) > chipsW + S(16)) ImGui::SameLine(0, S(16));
+    for (int i = 0; i < kBands; i++) {
+        if (i) ImGui::SameLine(0, S(3));
+        ImGui::PushID(i);
+        ImVec4 c = HexCol(cols[i]);
+        ImGui::PushStyleColor(ImGuiCol_Button, i == b ? c : ImVec4(c.x, c.y, c.z, 0.25f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(c.x, c.y, c.z, 0.6f));
+        char lb[8];
+        snprintf(lb, sizeof(lb), "%d", i + 1);
+        if (ImGui::Button(lb, ImVec2(S(26), 0))) g_selBand = i;
+        ImGui::PopStyleColor(2);
+        ImGui::PopID();
+    }
+    ImGui::SameLine(RightX() - S(110));
+    if (GhostButton("Flat EQ", ImVec2(S(110), 0))) { ResetEqFlat(*E); MarkPresetModified(); }
+
+    if (BeginGrid("bandsl", 3)) {
+        char txt[32];
+        ImGui::TableNextColumn();
+        ImGui::TextColored(Col::dim, "Frequency");
+        float t = log10f(bp.freq / 20.0f) / 3.0f;
+        float f = bp.freq;
+        snprintf(txt, sizeof(txt), f >= 1000 ? "%.2f kHz" : "%.0f Hz", f >= 1000 ? f / 1000 : f);
+        SetNextSliderText(txt);
+        if (CoolSlider("##bf", &t, 0, 1, "%.2f", 1, NAN, -1, 0, true)) { bp.freq = 20.0f * powf(1000.0f, t); p.eqVersion++; MarkPresetModified(); }
+        ImGui::TableNextColumn();
+        ImGui::TextColored(Col::dim, "Gain");
+        bool cut = bp.type == BT_LOWCUT || bp.type == BT_HIGHCUT;
+        ImGui::BeginDisabled(cut);
+        float g = bp.gain;
+        if (CoolSlider("##bg", &g, -12, 12, "%+.1f dB", 1, 0.0f)) { bp.gain = roundf(g * 10) / 10; p.eqVersion++; MarkPresetModified(); }
+        ImGui::EndDisabled();
+        ImGui::TableNextColumn();
+        ImGui::TextColored(Col::dim, "Width (Q)");
+        float qt = log10f(bp.q / 0.1f) / log10f(120.0f);
+        snprintf(txt, sizeof(txt), "%.2f", bp.q.load());
+        SetNextSliderText(txt);
+        if (CoolSlider("##bq", &qt, 0, 1, "%.2f", 1, NAN)) { bp.q = 0.1f * powf(120.0f, qt); p.eqVersion++; MarkPresetModified(); }
+        EndGrid();
+    }
+    CardEnd();
+}
+
+void DrawStudio() {
+    Params& p = E->p;
+    PageHeader("Mic Studio", "Shape how your voice sounds: presets, 10-band EQ, AI noise removal, compressor and pitch.");
+    float avail = ImGui::GetContentRegionAvail().x;
+    bool wide = avail > S(900);
+    if (wide) {
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(6), S(6)));
+        if (ImGui::BeginTable("studio", 2, ImGuiTableFlags_NoPadOuterX)) {
+            ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, S(300));
+            ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextColumn();
+            DrawPresetCard();
+            ImGui::TableNextColumn();
+            DrawEqCard();
+            ImGui::EndTable();
+        }
+        ImGui::PopStyleVar();
+    } else {
+        DrawPresetCard();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        DrawEqCard();
+    }
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (BeginGrid("studio2", wide ? 4 : 2)) {
+        ImGui::TableNextColumn();
+        CardBegin("##ai", "AI noise removal", &p.aiOn, I_ROBOT);
+        ImGui::TextColored(Col::dim, "Strength");
+        CoolSliderA("##aiamt", p.aiAmount, 0, 1, "%.0f%%", 100, 1.0f);
+        float vad = p.aiOn ? p.aiVad.load() : 0.0f;
+        ImVec2 v0 = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        ImGui::GetWindowDrawList()->AddRectFilled(v0, ImVec2(v0.x + w, v0.y + S(5)), U32(Col::track), S(3));
+        ImGui::GetWindowDrawList()->AddRectFilled(v0, ImVec2(v0.x + w * vad, v0.y + S(5)), U32(Col::green), S(3));
+        ImGui::Dummy(ImVec2(0, S(8)));
+        Dim(p.aiOn ? (vad > 0.5f ? "Voice detected" : "Listening... removes keys, fans and background noise") :
+                     "Removes keyboard, fan and room noise with a small neural network.");
+        CardEnd();
+
+        ImGui::TableNextColumn();
+        CardBegin("##gate", "Noise gate", &p.gateOn, I_LOCK);
+        ImGui::TextColored(Col::dim, "Threshold");
+        float raw = MeterNorm(&p.micRaw, p.micRaw, -80.0f, -10.0f);
+        CoolSliderA("##gthr", p.gateDb, -80, -10, "%.0f dB", 1, -45.0f, raw);
+        ImGui::TextColored(p.talking ? Col::green : Col::dim, p.talking ? "●  open (talking)" : "○  closed (quiet)");
+        Dim("Talk normally: the level bar should pass the knob. When quiet, stay below it.");
+        CardEnd();
+
+        ImGui::TableNextColumn();
+        CardBegin("##comp", "Compressor", &p.compOn, I_VOLUME);
+        bool ch = false;
+        LabeledSlider("Threshold", "##cthr", p.compThr, -50, 0, "%.0f dB", 1, -22, -1, &ch);
+        LabeledSlider("Ratio", "##crat", p.compRatio, 1, 20, "%.1f:1", 1, 3, -1, &ch);
+        LabeledSlider("Make-up gain", "##cmk", p.compMakeup, 0, 24, "+%.0f dB", 1, 4, -1, &ch);
+        if (ImGui::TreeNodeEx("Attack / release", ImGuiTreeNodeFlags_SpanAvailWidth)) {
+            LabeledSlider("Attack", "##catk", p.compAtk, 0.5f, 50, "%.1f ms", 1, 4, -1, &ch);
+            LabeledSlider("Release", "##crel", p.compRel, 20, 500, "%.0f ms", 1, 120, -1, &ch);
+            ImGui::TreePop();
+        }
+        float gr = p.compOn ? p.compGr.load() : 0.0f;
+        ImVec2 g0 = ImGui::GetCursorScreenPos();
+        float gw = ImGui::GetContentRegionAvail().x;
+        ImGui::GetWindowDrawList()->AddRectFilled(g0, ImVec2(g0.x + gw, g0.y + S(5)), U32(Col::track), S(3));
+        ImGui::GetWindowDrawList()->AddRectFilled(g0, ImVec2(g0.x + gw * Clamp(gr / 20.0f, 0.0f, 1.0f), g0.y + S(5)), U32(Col::warn), S(3));
+        ImGui::Dummy(ImVec2(0, S(8)));
+        Dim("Squash: %.1f dB. Evens out loud and quiet words.", gr);
+        if (ch) MarkPresetModified();
+        CardEnd();
+
+        ImGui::TableNextColumn();
+        CardBegin("##pitch", "Voice pitch", nullptr, I_MUSIC);
+        ImGui::TextColored(Col::dim, "Semitones");
+        float st = p.pitchSemis;
+        if (CoolSlider("##pst", &st, -12, 12, "%+.1f st", 1, 0.0f)) { p.pitchSemis = roundf(st * 2) / 2; MarkPresetModified(); }
+        static const float quick[] = {-7, -4, 0, 4, 7};
+        float qw = (ImGui::GetContentRegionAvail().x - S(4) * 4) / 5;
+        for (int i = 0; i < 5; i++) {
+            if (i) ImGui::SameLine(0, S(4));
+            char lb[16];
+            snprintf(lb, sizeof(lb), quick[i] == 0 ? "0" : "%+.0f", quick[i]);
+            if (GhostButton(lb, ImVec2(qw, 0))) { p.pitchSemis = quick[i]; MarkPresetModified(); }
+        }
+        Dim("Lower = deeper, higher = squeakier. Combines with the Voice FX effects.");
+        CardEnd();
+        EndGrid();
+    }
+}
+
+// ================================================================== VOICE FX
+void DrawFx() {
+    Params& p = E->p;
+    PageHeader("Voice FX", "Voice effects, the EARRAPE button, and how your mic opens.");
+
+    CardBegin("##voices", "Voice changer", nullptr, I_EMOJI);
+    static const struct { const char* name; const char* desc; const char* icon; } voices[VP_COUNT] = {
+        {"Normal", "Your voice", I_MIC}, {"Chipmunk", "High and squeaky", I_EMOJI}, {"Demon", "Low and evil", I_BOLT},
+        {"Robot", "Metallic buzz", I_ROBOT}, {"Radio", "Old walkie radio", I_MUSIC}};
+    float avail = ImGui::GetContentRegionAvail().x, sp = S(10);
+    float tw = (avail - sp * (VP_COUNT - 1)) / VP_COUNT, th = S(84);
+    for (int i = 0; i < VP_COUNT; i++) {
+        if (i) ImGui::SameLine(0, sp);
+        ImGui::PushID(i);
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        bool clicked = ImGui::InvisibleButton("v", ImVec2(tw, th));
+        bool hov = ImGui::IsItemHovered(), sel = p.voice == i;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 e(q.x + tw, q.y + th);
+        if (sel) {
+            int v0 = dl->VtxBuffer.Size;
+            dl->AddRectFilled(q, e, IM_COL32_WHITE, S(12));
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(Acc1(), 0.9f), U32(Acc2(), 0.9f));
+        } else {
+            dl->AddRectFilled(q, e, U32(hov ? Col::card2 : Col::bg), S(12));
+        }
+        ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 1.3f);
+        dl->AddText(ImVec2(q.x + S(14), q.y + S(12)), sel ? IM_COL32_WHITE : U32(Acc1()), voices[i].icon);
+        ImGui::PopFont();
+        ImGui::PushFont(g_fontBold, 0.0f);
+        dl->AddText(ImVec2(q.x + S(14), q.y + S(40)), sel ? IM_COL32_WHITE : U32(Col::text), voices[i].name);
+        ImGui::PopFont();
+        dl->PushClipRect(q, e, true);
+        dl->AddText(ImVec2(q.x + S(14), q.y + S(60)), sel ? IM_COL32(255, 255, 255, 200) : U32(Col::dim), voices[i].desc);
+        dl->PopClipRect();
+        if (clicked) p.voice = i;
+        ImGui::PopID();
+    }
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (BeginGrid("fx2", 2)) {
+        ImGui::TableNextColumn();
+        CardBegin("##er", "EARRAPE", nullptr, I_BOLT);
+        static const char* styles[ER_COUNT] = {"Clear", "Crunchy", "Destroyed"};
+        static const char* sdesc[ER_COUNT] = {
+            "Insanely loud, but every word stays understandable. Your voice is levelled, sharpened and pushed into a limiter.",
+            "Loud and distorted, still readable. More grit and bass.",
+            "Pure noise: hard clipping and max bass (the old Loudmix 1.0 sound)."};
+        int style = p.earrapeStyle;
+        if (Segmented("erstyle", &style, styles, ER_COUNT)) p.earrapeStyle = style;
+        Dim("%s", sdesc[std::max(0, std::min(style, ER_COUNT - 1))]);
+        ImGui::TextColored(Col::dim, "Power");
+        CoolSliderA("##erpow", p.earrapePowerDb, 10, 40, "+%.0f dB", 1, 30.0f);
+        ImGui::AlignTextToFramePadding();
+        ToggleSwitchA("##erapps", p.earrapeApps);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Also blast app audio (music / game)");
+        bool lock = p.earrapeToggle;
+        ToggleSwitch("##erlock", &lock);
+        p.earrapeToggle = lock;
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Lock on");
+        ImGui::Dummy(ImVec2(0, S(4)));
+        DrawEarrapeButton(ImGui::GetContentRegionAvail().x, S(64));
+        Dim("Hotkeys: hold %s, toggle %s.", HotkeyName(E->hk[HK_EARRAPE_HOLD]).c_str(), HotkeyName(E->hk[HK_EARRAPE_TOGGLE]).c_str());
+        CardEnd();
+
+        ImGui::TableNextColumn();
+        CardBegin("##loud", "Always-on loudness", nullptr, I_VOLUME);
+        LabeledSlider("Mic boost", "##boost", p.boostDb, 0, 40, "+%.0f dB", 1, 0);
+        LabeledSlider("Bass boost", "##bass", p.bassDb, 0, 24, "+%.0f dB", 1, 0);
+        LabeledSlider("Distortion", "##dist", p.distortion, 0, 1, "%.0f%%", 100, 0);
+        if (p.boostDb > 18) ImGui::TextColored(Col::red, I_WARN "  Earrape territory");
+        CardEnd();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        CardBegin("##mode", "Mic mode", nullptr, I_MIC);
+        static const char* modes[2] = {"Always on", "Push-to-talk"};
+        int mode = p.micMode;
+        if (Segmented("micmode", &mode, modes, 2)) p.micMode = mode;
+        if (p.micMode == MM_PTT) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(Col::dim, "Talk key");
+            ImGui::SameLine();
+            HotkeyButton("pttfx", E->hk[HK_PTT], HK_PTT, nullptr, -FLT_MIN);
+            if (!HkVk(E->hk[HK_PTT])) ImGui::TextColored(Col::warn, "Set a key, otherwise your mic stays closed.");
+        }
+        CardEnd();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        CardBegin("##duck", "Auto-duck", &p.duckOn, nullptr);
+        ImGui::TextColored(Col::dim, "Lower app audio for friends while you talk");
+        CoolSliderA("##duckdb", p.duckDb, -30, 0, "%.0f dB", 1, -10.0f);
+        CardEnd();
+        EndGrid();
+    }
+}
+
+// ================================================================== SOUNDBOARD
+void AddSounds() {
+    std::vector<wchar_t> buf(32768, 0);
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Audio files\0*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac\0All files\0*.*\0";
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = (DWORD)buf.size();
+    ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        std::wstring first = buf.data();
+        const wchar_t* q = buf.data() + first.size() + 1;
+        if (!*q) E->AddClip(first);
+        else for (; *q; q += wcslen(q) + 1) E->AddClip(first + L"\\" + q);
+    }
+}
+
+void DrawSoundboard() {
+    std::vector<std::shared_ptr<Clip>> clips;
+    { LockS l(E->lock); clips = E->clips; }
+    PageHeader("Soundboard", "Friends and you both hear these. Press a sound's key again to stop it.");
+    if (AccentButton(I_ADD "  Add sounds")) AddSounds();
+    ImGui::SameLine();
+    if (GhostButton(I_STOP "  Stop all")) E->StopAllClips();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(Col::dim, "Stop-all key: %s", HotkeyName(E->hk[HK_SB_STOP]).c_str());
+    ImGui::Dummy(ImVec2(0, S(4)));
+    if (clips.empty()) {
+        CardBegin("##empty", nullptr);
+        ImGui::Dummy(ImVec2(0, S(20)));
+        Dim("No sounds yet. Add MP3 or WAV files (up to 2 minutes each), give each one a hotkey, and spam away.");
+        ImGui::Dummy(ImVec2(0, S(20)));
+        CardEnd();
+        return;
+    }
+    float avail = ImGui::GetContentRegionAvail().x, sp = S(12);
+    int cols = std::max(1, (int)((avail + sp) / (S(250) + sp)));
+    float pw = (avail - sp * (cols - 1)) / cols;
+    if (BeginGrid("pads", cols)) {
+        for (auto& c : clips) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(c.get());
+            bool playing = c->playing;
+            CardBegin("##pad", nullptr);
+            float w = ImGui::GetContentRegionAvail().x;
+            ImVec2 q = ImGui::GetCursorScreenPos();
+            float bh = S(64);
+            ImGui::BeginDisabled(!c->loaded);
+            bool clicked = ImGui::InvisibleButton("play", ImVec2(w, bh));
+            ImGui::EndDisabled();
+            bool hov = ImGui::IsItemHovered();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImVec2 e(q.x + w, q.y + bh);
+            if (playing) {
+                int v0 = dl->VtxBuffer.Size;
+                dl->AddRectFilled(q, e, IM_COL32_WHITE, S(10));
+                ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(Acc1()), U32(Acc2()));
+            } else {
+                dl->AddRectFilled(q, e, U32(hov ? Col::card2 : Col::bg), S(10));
+            }
+            ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 1.4f);
+            const char* ic = playing ? I_STOP : I_PLAY;
+            ImVec2 is = ImGui::CalcTextSize(ic);
+            dl->AddText(ImVec2(q.x + S(16), q.y + (bh - is.y) / 2), playing ? IM_COL32_WHITE : U32(Acc1()), ic);
+            ImGui::PopFont();
+            std::string nm = ToUtf8(c->name);
+            ImGui::PushFont(g_fontBold, 0.0f);
+            dl->PushClipRect(q, ImVec2(e.x - S(8), e.y), true);
+            dl->AddText(ImVec2(q.x + S(52), q.y + S(14)), playing ? IM_COL32_WHITE : U32(Col::text), nm.c_str());
+            dl->PopClipRect();
+            ImGui::PopFont();
+            const char* st = c->failed ? "can't read this file" : (!c->loaded ? "loading..." : (playing ? "playing" : "click to play"));
+            dl->AddText(ImVec2(q.x + S(52), q.y + S(36)), c->failed ? U32(Col::red) : (playing ? IM_COL32(255, 255, 255, 210) : U32(Col::dim)), st);
+            if (clicked) E->ToggleClip(c);
+            HotkeyButton("hk", c->hotkey, 1000, c, w - ImGui::GetFrameHeight() - S(6));
+            ImGui::SameLine(0, S(6));
+            if (IconButton(I_DELETE, "d", "Remove sound")) E->RemoveClip(c);
+            CoolSliderA("##v", c->vol, 0, 2, "%.0f%%", 100, 1.0f);
+            CardEnd();
+            ImGui::PopID();
+        }
+        EndGrid();
+    }
+    (void)pw;
+}
+
+// ================================================================== HOTKEYS
+void DrawHotkeys() {
+    PageHeader("Hotkeys", "Work everywhere, also inside games, and never block the key for other apps.");
+    static const char* labels[HK_COUNT] = {
+        "Push-to-talk (hold)", "Push-to-mute (hold)", "Mute / unmute mic", "EARRAPE while held", "EARRAPE on / off",
+        "Next voice effect", "Apps louder for friends (+10%)", "Apps quieter for friends (-10%)", "Mute / unmute apps for friends",
+        "Stop all soundboard sounds"};
+    CardBegin("##hk", nullptr);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(8), S(8)));
+    if (ImGui::BeginTable("hk", 2, ImGuiTableFlags_BordersInnerH)) {
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, S(260));
+        for (int i = 0; i < HK_COUNT; i++) {
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(labels[i]);
+            ImGui::TableNextColumn();
+            HotkeyButton("k", E->hk[i], i, nullptr, -FLT_MIN);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    CardEnd();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    Dim("Soundboard keys are set on each sound pad. If a game runs as administrator, Windows hides its key presses from normal apps - "
+        "then start Loudmix as administrator too.");
+}
+
+// ================================================================== SETTINGS
+int DeviceCombo(const char* label, const std::vector<DevInfo>& devs, std::wstring& current, const char* autoLabel) {
+    std::string preview = autoLabel;
+    for (auto& d : devs) if (d.id == current) preview = ToUtf8(d.name);
+    if (!current.empty() && preview == autoLabel) preview = "(device not connected)";
+    int changed = 0;
+    ImGui::TextColored(Col::dim, "%s", label);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::PushID(label);
+    if (ImGui::BeginCombo("##c", preview.c_str())) {
+        if (ImGui::Selectable(autoLabel, current.empty())) { current.clear(); changed = 1; }
+        for (auto& d : devs) {
+            std::string n = ToUtf8(d.name) + (d.isDefault ? "  (Windows default)" : "");
+            if (ImGui::Selectable(n.c_str(), d.id == current)) { current = d.id; changed = 1; }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+void SwitchRow(const char* label, bool* v) {
+    ToggleSwitch(label, v);
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+}
+void SwitchRowA(const char* label, std::atomic<bool>& v) {
+    bool b = v;
+    SwitchRow(label, &b);
+    v = b;
+}
+
+void DrawSettings() {
+    Params& p = E->p;
+    if (g_devVersionSeen != E->devicesVersion) {
+        g_devVersionSeen = E->devicesVersion;
+        g_micDevs = Engine::ListDevices(eCapture);
+        g_outDevs = Engine::ListDevices(eRender);
+    }
+    std::wstring micId, frId, monId;
+    { LockS l(E->lock); micId = E->micId; frId = E->friendsId; monId = E->monitorId; }
+    PageHeader("Settings", nullptr);
+    if (!BeginGrid("set", 2)) return;
+    ImGui::TableNextColumn();
+    CardBegin("##dev", "Devices", nullptr, I_HEADPH);
+    if (DeviceCombo("Your microphone", g_micDevs, micId, "Windows default microphone")) {
+        { LockX l(E->lock); E->micId = micId; }
+        E->RequestReopen(true, false, false);
+    }
+    if (DeviceCombo("Friends output (virtual mic)", g_outDevs, frId, "Automatic: VB-CABLE")) {
+        { LockX l(E->lock); E->friendsId = frId; }
+        E->RequestReopen(false, true, false);
+    }
+    if (DeviceCombo("Your headphones", g_outDevs, monId, "Windows default output")) {
+        { LockX l(E->lock); E->monitorId = monId; }
+        E->RequestReopen(false, false, true);
+    }
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (GhostButton(I_REFRESH "  Reconnect devices")) { g_devVersionSeen = -1; E->RequestReopen(true, true, true); }
+    ImGui::SameLine();
+    if (GhostButton("Windows sound settings")) ShellExecuteW(nullptr, L"open", L"ms-settings:sound", nullptr, nullptr, SW_SHOWNORMAL);
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##vm", "Virtual mic (VB-CABLE)", nullptr, I_PEOPLE);
+    ImGui::TextColored(E->cableInstalled ? Col::green : Col::warn, E->cableInstalled ? I_CHECK "  Installed" : I_WARN "  Not installed");
+    ImGui::SameLine();
+    if (GhostButton(E->cableInstalled ? "Open setup (repair / remove)" : "Install virtual mic"))
+        InstallCable("VB-CABLE setup opened. Click Install Driver (or Remove Driver).");
+    Dim("1. Install the virtual mic once (needs admin, works offline).\n"
+        "2. In Discord (or your game): Settings > Voice > Input Device = \"CABLE Output (VB-Audio Virtual Cable)\".\n"
+        "3. In Discord turn OFF Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control, and set Input Sensitivity "
+        "by hand - otherwise Discord filters out music and squashes earrape. Use Loudmix's AI noise removal instead.");
+    CardEnd();
+
+    ImGui::TableNextColumn();
+    CardBegin("##look", "Appearance", nullptr, I_PALETTE);
+    ImGui::TextColored(Col::dim, "Accent color");
+    for (int i = 0; i < ThemeCount(); i++) {
+        if (i) ImGui::SameLine(0, S(10));
+        ImGui::PushID(i);
+        ImVec2 q = ImGui::GetCursorScreenPos();
+        float d = S(44);
+        if (ImGui::InvisibleButton("th", ImVec2(d, d + S(18)))) { U->theme = i; SetTheme(i); }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec4 c1 = ThemeAcc(i, 0), c2 = ThemeAcc(i, 1);
+        int v0 = dl->VtxBuffer.Size;
+        dl->AddRectFilled(q, ImVec2(q.x + d, q.y + d), IM_COL32_WHITE, S(12));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, ImVec2(q.x + d, q.y + d), U32(c1), U32(c2));
+        if (U->theme == i) dl->AddRect(ImVec2(q.x - S(3), q.y - S(3)), ImVec2(q.x + d + S(3), q.y + d + S(3)), IM_COL32_WHITE, S(14), S(2));
+        ImVec2 ts = ImGui::CalcTextSize(ThemeName(i));
+        dl->AddText(ImVec2(q.x + (d - ts.x) / 2, q.y + d + S(3)), U32(Col::dim), ThemeName(i));
+        ImGui::PopID();
+    }
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##up", "Updates", nullptr, I_SYNC);
+    UpdateStatus us = UpdaterGet();
+    ImGui::Text("You have Loudmix %s", APP_VERSION);
+    switch (us.state) {
+        case UP_CHECKING: ImGui::TextColored(Col::dim, "Checking for updates..."); break;
+        case UP_LATEST: ImGui::TextColored(Col::green, I_CHECK "  You're on the latest version"); break;
+        case UP_AVAILABLE: ImGui::TextColored(Acc1(), "Version %s is available", us.latest.c_str()); break;
+        case UP_DOWNLOADING: ImGui::TextColored(Col::dim, "Downloading... %.0f%%", us.progress * 100); break;
+        case UP_READY: ImGui::TextColored(Col::green, "Installed %s - restart to finish", us.latest.c_str()); break;
+        case UP_ERROR: ImGui::PushStyleColor(ImGuiCol_Text, Col::warn); ImGui::TextWrapped("%s", us.error.c_str()); ImGui::PopStyleColor(); break;
+        case UP_NOREPO: Dim("Update checks aren't set up in this build yet."); break;
+        default: break;
+    }
+    if (us.state == UP_AVAILABLE) {
+        if (AccentButton("Update now")) UpdaterInstall();
+        ImGui::SameLine();
+    } else if (us.state == UP_READY) {
+        if (AccentButton("Restart now")) g_restart = true;
+        ImGui::SameLine();
+    }
+    ImGui::BeginDisabled(us.state == UP_CHECKING || us.state == UP_DOWNLOADING);
+    if (GhostButton(I_REFRESH "  Check now")) UpdaterCheck(Repo());
+    ImGui::EndDisabled();
+    SwitchRow("Check for updates when Loudmix starts", &U->autoUpdate);
+    if (!us.notes.empty() && us.state == UP_AVAILABLE && ImGui::TreeNode("What's new")) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(us.notes.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Update source (advanced)")) {
+        if (ImGui::IsItemToggledOpen() || !g_repoEdit[0]) snprintf(g_repoEdit, sizeof(g_repoEdit), "%s", Repo().c_str());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputTextWithHint("##repo", "github-user/repo", g_repoEdit, sizeof(g_repoEdit))) {
+            std::string r = g_repoEdit;
+            U->updateRepo = (r == LOUDMIX_UPDATE_REPO) ? std::string() : r;
+        }
+        Dim("GitHub repository whose Releases hold Loudmix.exe. Updates are only installed when their SHA-256 fingerprint matches.");
+        ImGui::TreePop();
+    }
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##beh", "Safety and behaviour", nullptr, I_SETTINGS);
+    SwitchRowA("Protect my ears (limit what I hear to -6 dB)", p.protectEars);
+    SwitchRowA("Friends limiter (stops harsh clipping)", p.friendsLimiter);
+    SwitchRow("Close button hides Loudmix to the tray", &U->closeToTray);
+    SwitchRow("Start hidden in the tray", &U->startInTray);
+    if (GhostButton("Open settings folder")) ShellExecuteW(nullptr, L"open", AppDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##about", "About", nullptr, I_INFO);
+    ImGui::Text("Loudmix %s - virtual mixer for Windows 10 (2004+) and 11", APP_VERSION);
+    Dim("Uses Dear ImGui (MIT) and RNNoise (BSD, Xiph.Org / Mozilla). The virtual mic is VB-CABLE by VB-Audio Software "
+        "(www.vb-cable.com), included unmodified. VB-CABLE is donationware, all participations are welcome.");
+    CardEnd();
+    EndGrid();
+}
+
+// ================================================================== welcome + toast
+void DrawWelcome() {
+    if (!U->seenWelcome) { ImGui::OpenPopup("Welcome to Loudmix"); U->seenWelcome = true; }
+    ImGui::SetNextWindowSize(ImVec2(S(540), 0), ImGuiCond_Appearing);
+    if (ImGui::BeginPopupModal("Welcome to Loudmix", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Loudmix mixes your mic with any app (Brave, Spotify, a game...) into a virtual mic your friends hear.");
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::TextWrapped("1. Install the virtual mic (one click, needs admin once).");
+        ImGui::TextWrapped("2. In Discord, choose \"CABLE Output (VB-Audio Virtual Cable)\" as your input device, and turn off Discord's "
+                           "noise suppression / echo cancellation / auto gain.");
+        ImGui::TextWrapped("3. In Mixer click \"Add app\". In Mic Studio pick a voice preset like Deep Voice.");
+        ImGui::Dummy(ImVec2(0, S(6)));
+        if (!E->cableInstalled) {
+            if (AccentButton(I_PEOPLE "  Install virtual mic now", ImVec2(S(250), 0))) {
+                InstallCable("In the VB-CABLE window click \"Install Driver\".");
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+        }
+        if (GhostButton("Got it", ImVec2(S(120), 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
+
+void DrawToast() {
+    if (g_toast.empty() || ImGui::GetTime() >= g_toastUntil) return;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 sz = ImGui::CalcTextSize(g_toast.c_str(), nullptr, false, S(460));
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f + S(110), vp->WorkPos.y + vp->WorkSize.y - sz.y - S(40)), 0, ImVec2(0.5f, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, HexCol(0x2A2E38));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, S(10));
+    ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
+    ImGui::PushTextWrapPos(S(460));
+    ImGui::TextUnformatted(g_toast.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+}  // namespace
+
+// ================================================================== public
+void UiInit(Engine* e, UiPrefs* ui, HWND hwnd, bool justUpdated) {
+    E = e;
+    U = ui;
+    g_hwnd = hwnd;
+    PresetsInit();
+    SetTheme(ui->theme);
+    g_autoCheckAt = 5.0;
+    if (justUpdated) Toast(std::string("Updated to Loudmix ") + APP_VERSION + ". Your settings were kept.");
+}
+
+bool UiBusy() { return g_capture >= 0; }
+bool UiWantsRestart() { return g_restart; }
+std::string UiUpdateRepo() { return Repo(); }
+
+void UiFrame() {
+    PollCapture();
+    g_erHeld = false;
+    if (g_autoCheckAt > 0 && ImGui::GetTime() > g_autoCheckAt) {
+        g_autoCheckAt = 0;
+        if (U->autoUpdate && Repo().find('/') != std::string::npos) UpdaterCheck(Repo());
+    }
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::Begin("Loudmix", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar();
+    float sideW = S(224);
+    DrawSidebar(sideW);
+    ImGui::SameLine(0, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(26), S(20)));
+    ImGui::BeginChild("##page", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    DrawUpdateBanner();
+    switch (g_page) {
+        case PG_MIXER: DrawMixer(); break;
+        case PG_STUDIO: DrawStudio(); break;
+        case PG_FX: DrawFx(); break;
+        case PG_SOUNDBOARD: DrawSoundboard(); break;
+        case PG_HOTKEYS: DrawHotkeys(); break;
+        case PG_SETTINGS: DrawSettings(); break;
+        default: break;
+    }
+    ImGui::Dummy(ImVec2(0, S(10)));
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    DrawWelcome();
+    DrawToast();
+    ImGui::End();
+    E->p.earrapeUiHeld = g_erHeld;
+}

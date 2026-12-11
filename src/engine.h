@@ -1,0 +1,212 @@
+// Loudmix - audio engine
+#pragma once
+#include "common.h"
+#include "dsp.h"
+
+enum HotkeyId {
+    HK_PTT, HK_PTM, HK_MUTE_TOGGLE, HK_EARRAPE_HOLD, HK_EARRAPE_TOGGLE, HK_VOICE_CYCLE,
+    HK_APPS_UP, HK_APPS_DOWN, HK_APPS_MUTE, HK_SB_STOP, HK_COUNT
+};
+enum VoicePreset { VP_NORMAL, VP_CHIPMUNK, VP_DEMON, VP_ROBOT, VP_RADIO, VP_COUNT };
+enum MicMode { MM_ALWAYS, MM_PTT };
+enum EarrapeStyle { ER_CLEAR, ER_CRUNCHY, ER_DESTROYED, ER_COUNT };
+enum TestState { TS_IDLE, TS_RECORDING, TS_PLAYING };
+
+struct EqBandParams {
+    std::atomic<int> type{BT_PEAK};
+    std::atomic<float> freq{1000}, gain{0}, q{1.0f};
+    std::atomic<bool> on{true};
+    EqBandDef Get() const { EqBandDef d; d.type = type; d.freq = freq; d.gain = gain; d.q = q; d.on = on; return d; }
+    void Set(const EqBandDef& d) { type = d.type; freq = d.freq; gain = d.gain; q = d.q; on = d.on; }
+};
+
+// One open WASAPI stream (capture or render), 48 kHz float stereo.
+struct Stream {
+    IAudioClient* client = nullptr;
+    IAudioCaptureClient* cap = nullptr;
+    IAudioRenderClient* ren = nullptr;
+    HANDLE ev = nullptr;
+    UINT32 bufFrames = 0;
+    bool dead = false;
+    ~Stream();
+};
+
+// An application whose audio is sent to the friends mix (process loopback).
+struct AppSource {
+    std::wstring exe;      // lowercase exe name, e.g. "brave.exe"
+    std::wstring display;  // "Brave Browser"
+    std::atomic<float> friends{1.0f};  // fader 0..2
+    std::atomic<float> me{1.0f};       // = the app's Windows volume 0..1
+    std::atomic<bool>  mute{false};    // mute for friends
+    std::atomic<bool>  meDirty{true};  // UI moved "me" -> push to Windows
+    std::atomic<float> sessVol{1.0f};  // measured Windows volume (for compensation)
+    std::atomic<bool>  winMuted{false};
+    std::atomic<int>   state{0};       // 0 not running, 1 live, 2 error
+    std::atomic<float> level{0};
+    std::atomic<bool>  removed{false};
+    // owned by engine threads, guarded by Engine::lock
+    DWORD pid = 0;
+    HANDLE proc = nullptr;
+    std::unique_ptr<Stream> st;
+    Ring ring;
+    float gainSm = 0, compSm = 1;
+    std::vector<ISimpleAudioVolume*> vols;  // housekeeping thread only
+    ~AppSource();
+};
+
+struct Clip {
+    std::wstring path, name;
+    std::vector<float> pcm;  // 48 kHz stereo
+    std::atomic<bool> loaded{false}, failed{false};
+    std::atomic<float> vol{1.0f};
+    std::atomic<uint32_t> hotkey{0};
+    std::atomic<bool> playing{false};
+    HotkeyEdge edge;  // audio thread only
+};
+
+struct DevInfo { std::wstring id, name; bool isDefault = false; };
+
+struct Params {
+    std::atomic<float> micFriends{1.0f}, micMe{0.0f};
+    std::atomic<bool>  micMute{false};
+    std::atomic<int>   micMode{MM_ALWAYS};
+    std::atomic<bool>  pttHeld{false}, ptmHeld{false};
+    std::atomic<int>   voice{VP_NORMAL};
+    std::atomic<float> boostDb{0}, bassDb{0}, distortion{0};
+    std::atomic<bool>  earrapeToggle{false}, earrapeKeyHeld{false}, earrapeUiHeld{false};
+    std::atomic<float> earrapePowerDb{30};
+    std::atomic<bool>  earrapeApps{false};
+    std::atomic<bool>  gateOn{true};
+    std::atomic<float> gateDb{-45};
+    std::atomic<bool>  duckOn{true};
+    std::atomic<float> duckDb{-10};
+    std::atomic<float> sbFriends{1.0f}, sbMe{1.0f};
+    std::atomic<float> friendsMaster{1.0f}, meMaster{1.0f};
+    std::atomic<bool>  friendsLimiter{true}, protectEars{true};
+    // Mic Studio
+    std::atomic<bool>  eqOn{true};
+    EqBandParams       eq[kBands];
+    std::atomic<int>   eqVersion{0};  // bump after editing eq[]
+    std::atomic<bool>  compOn{false};
+    std::atomic<float> compThr{-22}, compRatio{3}, compAtk{4}, compRel{120}, compMakeup{4};
+    std::atomic<bool>  aiOn{false};
+    std::atomic<float> aiAmount{1.0f};
+    std::atomic<float> pitchSemis{0};
+    std::atomic<int>   earrapeStyle{ER_CLEAR};
+    std::atomic<int>   testState{TS_IDLE};
+    std::atomic<float> testProgress{0};
+    std::atomic<float> compGr{0}, aiVad{0};
+    // meters / status written by the engine
+    std::atomic<float> micLevel{0}, micRaw{0}, friendsLevel{0}, meLevel{0}, sbLevel{0};
+    std::atomic<bool>  talking{false};
+    bool EarrapeOn() const { return earrapeToggle || earrapeKeyHeld || earrapeUiHeld; }
+};
+
+class Engine {
+public:
+    Params p;
+    std::atomic<uint32_t> hk[HK_COUNT];
+    SRWLOCK lock = SRWLOCK_INIT;
+    std::vector<std::shared_ptr<AppSource>> apps;  // guarded by lock
+    std::vector<std::shared_ptr<Clip>> clips;      // guarded by lock
+
+    // device choice ("" = automatic) - guarded by lock
+    std::wstring micId, friendsId, monitorId;
+    // status for the UI - guarded by lock
+    std::wstring micName, friendsName, monitorName;
+    std::atomic<bool> micOk{false}, friendsOk{false}, monitorOk{false}, cableInstalled{false};
+    std::atomic<int>  devicesVersion{0};  // bumps when Windows devices change
+
+    Engine();
+    ~Engine();
+    bool Start();
+    void Stop();
+    void RequestReopen(bool mic, bool friends, bool monitor);
+
+    std::shared_ptr<AppSource> AddApp(const std::wstring& exe, const std::wstring& display);
+    void RemoveApp(const std::shared_ptr<AppSource>& a);
+    std::shared_ptr<Clip> AddClip(const std::wstring& path);
+    void RemoveClip(const std::shared_ptr<Clip>& c);
+    void ToggleClip(const std::shared_ptr<Clip>& c);
+    void StopAllClips();
+    void TestRecord();
+    void TestPlay();
+    void TestStop() { p.testState = TS_IDLE; }
+
+    static std::vector<DevInfo> ListDevices(EDataFlow flow);
+    // last ~85 ms of the processed mic, for the spectrum analyzer (lock-free, may tear: fine for a display)
+    static constexpr int kSpecN = 4096;
+    float spec[kSpecN] = {};
+    std::atomic<uint32_t> specW{0};
+
+private:
+    struct Voice { std::shared_ptr<Clip> clip; size_t pf = 0, pm = 0; bool doneF = false, doneM = false; };
+
+    HANDLE audioThread_ = nullptr, houseThread_ = nullptr, wake_ = nullptr, quit_ = nullptr;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> reopenMic_{true}, reopenFriends_{true}, reopenMonitor_{true};
+    std::atomic<bool> rescanNow_{true};
+    IMMDeviceEnumerator* houseEnum_ = nullptr;
+    struct NotifyClient* notify_ = nullptr;
+
+    // guarded by lock
+    std::unique_ptr<Stream> mic_, friends_, monitor_;
+    std::vector<std::unique_ptr<Stream>> graveyard_;
+    std::vector<Voice> voices_;
+
+    // audio-thread state
+    Ring micF_, micM_;
+    Gate gate_;
+    PitchShifter pitch_;
+    Biquad bass_, radioHp_, radioLp_, combLp_;
+    Biquad eqF_[kBands];
+    bool eqAct_[kBands] = {};
+    int eqVer_ = -1;
+    Compressor comp_, erAgc_;
+    Biquad erHp_, erPres_, erBass_;
+    MonoLimiter erLim_;
+    int erStyle_ = -1;
+    struct DenoiseState* rnn_ = nullptr;
+    float rnIn_[480] = {}, rnOut_[480] = {}, rnTmp_[480] = {};
+    int rnPos_ = 0;
+    bool aiWas_ = false;
+    std::vector<float> test_;
+    size_t testLen_ = 0, testPos_ = 0;
+    float robotPh_ = 0, micOpen_ = 1;
+    std::vector<float> comb_;
+    int combW_ = 0;
+    int lastVoice_ = -1;
+    float lastBass_ = -999;
+    Limiter limF_, limM_;
+    float gMicF_ = 0, gMicM_ = 0, gSbF_ = 0, gSbM_ = 0, gMasF_ = 1, gMasM_ = 1, duck_ = 1;
+    std::vector<float> mix_, tmp_, mono_;
+    HotkeyEdge edges_[HK_COUNT];
+    DWORD lastHotkeyPoll_ = 0;
+
+    static DWORD WINAPI AudioThreadProc(LPVOID self);
+    static DWORD WINAPI HouseThreadProc(LPVOID self);
+    void AudioLoop();
+    void HouseLoop();
+    void PollHotkeys();
+    void CaptureMic();
+    void CaptureApps();
+    void ProcessMicBlock(const float* in, int n, bool silent);
+    void RenderFriends();
+    void RenderMonitor();
+    void MixClips(float* out, int n, bool friends);
+    void OpenDevices();
+    void UpdateApps(bool fullScan);
+    void LoadClips();
+    void Bury(std::unique_ptr<Stream>& s) { if (s) graveyard_.push_back(std::move(s)); }
+};
+
+// helpers implemented in apps.cpp
+struct AudioAppInfo { std::wstring exe, display; DWORD pid = 0; bool playing = false; };
+std::vector<AudioAppInfo> ListAudioApps(bool includeWindowApps);
+DWORD FindRootPid(const std::wstring& exeLower);
+std::wstring ExeDisplayName(const std::wstring& fullPath, const std::wstring& exe);
+std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const std::wstring& exeLower, DWORD rootPid, bool* anyMuted);
+// decode.cpp
+bool DecodeAudioFile(const std::wstring& path, std::vector<float>& out, int maxSeconds);
+// vbcable.cpp
+bool LaunchVbCableSetup(HWND owner, std::string& err);
