@@ -25,7 +25,12 @@ def version():
 
 def exe_mb():
     p = os.path.join(ROOT, "build", "Loudmix.exe")
-    return os.path.getsize(p) / (1024 * 1024) if os.path.exists(p) else 4.0
+    if os.path.exists(p):
+        return os.path.getsize(p) / (1024 * 1024)
+    # no build here: keep the size the current badge already shows
+    old = os.path.join(DOCS, "badges.svg")
+    m = re.search(r">([0-9.]+) MB<", open(old, encoding="utf-8").read()) if os.path.exists(old) else None
+    return float(m.group(1)) if m else 4.0
 
 
 def bolt_path(x, y, s):
