@@ -1,0 +1,14 @@
+# build output
+build/
+# Zig toolchain (download separately, see README)
+third_party/zig/
+third_party/zig-index.json
+# imgui extras not needed to build
+third_party/imgui/examples/
+third_party/imgui/docs/
+third_party/imgui/misc/
+# local files
+*.ini
+*.log
+*.old
+*.download
