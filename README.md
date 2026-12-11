@@ -20,15 +20,15 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="33%">
+    <td align="center" valign="top" width="33%">
       <h3>① Download</h3>
       Click the button above to get <b>Loudmix.exe</b>.
     </td>
-    <td align="center" width="33%">
+    <td align="center" valign="top" width="33%">
       <h3>② Run it</h3>
       Double-click it. The first time, Loudmix shows you how to get the free <b>VB-CABLE</b> virtual mic from VB-Audio's website. Install it once, then restart your PC.
     </td>
-    <td align="center" width="33%">
+    <td align="center" valign="top" width="33%">
       <h3>③ Pick it in Discord</h3>
       Set your Input Device to <b>CABLE Output</b>. You're live.
     </td>

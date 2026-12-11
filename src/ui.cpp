@@ -87,6 +87,8 @@ bool IsVoiceChatApp(const std::wstring& exe) {
     return false;
 }
 
+static float g_presetBtnW[3] = {0, 0, 0};
+static int g_presetBtnRows = 1;
 static bool g_cableGuide = false;  // "Get the virtual mic" guide (builds without the bundled pack)
 
 void InstallCable(const char* okMsg) {
@@ -729,7 +731,14 @@ void DrawBrowseModal() {
     ImGui::PopStyleColor();
 }
 
-void DrawPresetCard() {
+// Natural height of the current card so far, and padding so it ends exactly at `target` px tall.
+static float CardNaturalH() { return ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y; }
+static void PadCardTo(float target) {
+    float h = target - CardNaturalH() - ImGui::GetStyle().ItemSpacing.y;
+    if (h > 0.5f) ImGui::Dummy(ImVec2(0, h));
+}
+
+void DrawPresetCard(float padTo, float* naturalH) {
     Params& p = E->p;
     CardBegin("##preset", "Voice preset", nullptr, I_MIC);
     ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.45f);
@@ -738,14 +747,30 @@ void DrawPresetCard() {
     if (U->presetModified) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextColored(Col::warn, "(edited)"); }
     if (MicPreset* cur = FindPreset(U->currentPreset)) Dim("%s", cur->desc.c_str());
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (AccentButton(I_GRID "  Browse presets")) ImGui::OpenPopup("Browse presets");
-    ImGui::SameLine();
-    if (GhostButton(I_SAVE "  Save")) {
+    {
+        const char* lb[3] = {I_GRID "  Browse presets", I_SAVE "  Save", I_REFRESH "  Reset"};
+        const float fp = ImGui::GetStyle().FramePadding.x * 2, gap = S(6), rowW = ImGui::GetContentRegionAvail().x;
+        float nat[3], sum = gap * 2;
+        for (int i = 0; i < 3; i++) { nat[i] = ImGui::CalcTextSize(lb[i]).x + fp + S(8); sum += nat[i]; }
+        g_presetBtnW[0] = g_presetBtnW[1] = g_presetBtnW[2] = 0;
+        if (sum <= rowW) {  // one row, stretched to the card width
+            float extra = (rowW - sum) / 3;
+            for (int i = 0; i < 3; i++) g_presetBtnW[i] = nat[i] + extra;
+            g_presetBtnRows = 1;
+        } else {            // Browse on its own row, Save + Reset share the next
+            g_presetBtnW[0] = rowW;
+            g_presetBtnW[1] = g_presetBtnW[2] = (rowW - gap) / 2;
+            g_presetBtnRows = 2;
+        }
+    }
+    if (AccentButton(I_GRID "  Browse presets", ImVec2(g_presetBtnW[0], 0))) ImGui::OpenPopup("Browse presets");
+    if (g_presetBtnRows == 1) ImGui::SameLine(0, S(6));
+    if (GhostButton(I_SAVE "  Save", ImVec2(g_presetBtnW[1], 0))) {
         snprintf(g_saveName, sizeof(g_saveName), "%s", (FindPreset(U->currentPreset) && FindPreset(U->currentPreset)->builtin) ? "My preset" : U->currentPreset.c_str());
         ImGui::OpenPopup("Save preset");
     }
-    ImGui::SameLine();
-    if (GhostButton(I_REFRESH "  Reset")) {
+    ImGui::SameLine(0, S(6));
+    if (GhostButton(I_REFRESH "  Reset", ImVec2(g_presetBtnW[2], 0))) {
         if (MicPreset* cur = FindPreset(U->currentPreset)) ApplyNamedPreset(*cur);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Undo your edits and reload this preset");
@@ -807,13 +832,17 @@ void DrawPresetCard() {
     ImGui::Dummy(ImVec2(0, S(8)));
     Dim(ts == TS_RECORDING ? "Recording... talk now." : ts == TS_PLAYING ? "Playing in your headphones - this is what friends hear." :
         "Records your processed voice, then plays it to you.");
+    if (naturalH) *naturalH = CardNaturalH();
+    PadCardTo(padTo);
     CardEnd();
 }
 
-void DrawEqCard() {
+void DrawEqCard(float graphH, float padTo, float* naturalH) {
     Params& p = E->p;
     CardBegin("##eq", "Equalizer", &p.eqOn, nullptr);
-    float graphH = std::max(S(250), std::min(S(340), ImGui::GetContentRegionAvail().x * 0.42f));
+    float gw = ImGui::GetContentRegionAvail().x;
+    if (graphH <= 0) graphH = std::max(S(230), std::min(S(320), gw * 0.38f));
+    graphH = std::min(graphH, std::max(S(230), gw * 0.55f));  // never taller than it is wide enough to read
     if (DrawEqGraph(*E, graphH, g_selBand)) MarkPresetModified();
 
     // selected band editor
@@ -875,6 +904,8 @@ void DrawEqCard() {
         if (CoolSlider("##bq", &qt, 0, 1, "%.2f", 1, NAN)) { bp.q = 0.1f * powf(120.0f, qt); p.eqVersion++; MarkPresetModified(); }
         EndGrid();
     }
+    if (naturalH) *naturalH = CardNaturalH() - graphH;  // everything except the graph
+    PadCardTo(padTo);
     CardEnd();
 }
 
@@ -882,27 +913,32 @@ void DrawStudio() {
     Params& p = E->p;
     PageHeader("Mic Studio", "Shape how your voice sounds: presets, 10-band EQ, AI noise removal, compressor and pitch.");
     float avail = ImGui::GetContentRegionAvail().x;
-    bool wide = avail > S(900);
+    bool wide = avail > S(760);
     if (wide) {
+        // Side by side, same height: the EQ graph grows to match the preset card (measured last frame).
+        static float presetNat = 0, eqRest = 0;
+        float leftW = std::max(S(300), std::min(S(430), avail * 0.34f));
+        float graphH = presetNat > 0 && eqRest > 0 ? std::max(S(240), std::min(S(420), presetNat - eqRest)) : 0;
+        float target = presetNat > 0 && eqRest > 0 ? std::max(presetNat, eqRest + graphH) : 0;
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(6), S(6)));
         if (ImGui::BeginTable("studio", 2, ImGuiTableFlags_NoPadOuterX)) {
-            ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, S(300));
+            ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, leftW);
             ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableNextColumn();
-            DrawPresetCard();
+            DrawPresetCard(target, &presetNat);
             ImGui::TableNextColumn();
-            DrawEqCard();
+            DrawEqCard(graphH, target, &eqRest);
             ImGui::EndTable();
         }
         ImGui::PopStyleVar();
     } else {
-        DrawPresetCard();
+        DrawPresetCard(0, nullptr);
         ImGui::Dummy(ImVec2(0, S(4)));
-        DrawEqCard();
+        DrawEqCard(0, 0, nullptr);
     }
 
     ImGui::Dummy(ImVec2(0, S(4)));
-    if (BeginGrid("studio2", wide ? 4 : 2)) {
+    if (BeginGrid("studio2", avail > S(1000) ? 4 : 2)) {
         ImGui::TableNextColumn();
         CardBegin("##ai", "AI noise removal", &p.aiOn, I_ROBOT);
         ImGui::TextColored(Col::dim, "Strength");
@@ -1430,6 +1466,11 @@ void UiInit(Engine* e, UiPrefs* ui, HWND hwnd, bool justUpdated) {
     PresetsInit();
     SetTheme(ui->theme);
     g_autoCheckAt = 5.0;
+#ifdef LOUDMIX_UI_PREVIEW
+    g_page = PG_STUDIO;
+    U->seenWelcome = true;
+    g_autoCheckAt = -1;
+#endif
     if (justUpdated) Toast(std::string("Updated to Loudmix ") + APP_VERSION + ". Your settings were kept.");
 }
 
@@ -1457,6 +1498,13 @@ void UiFrame() {
     ImGui::SameLine(0, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(26), S(20)));
     ImGui::BeginChild("##page", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    const float pageW = ImGui::GetContentRegionAvail().x, maxPageW = S(1400);
+    const bool capped = pageW > maxPageW + S(2);
+    if (capped) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (pageW - maxPageW) * 0.5f);
+        ImGui::BeginChild("##pagebody", ImVec2(maxPageW, 0), ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    }
     DrawUpdateBanner();
     switch (g_page) {
         case PG_MIXER: DrawMixer(); break;
@@ -1467,6 +1515,7 @@ void UiFrame() {
         case PG_SETTINGS: DrawSettings(); break;
         default: break;
     }
+    if (capped) ImGui::EndChild();
     ImGui::Dummy(ImVec2(0, S(10)));
     ImGui::EndChild();
     ImGui::PopStyleVar();

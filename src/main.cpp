@@ -240,8 +240,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ================================================================== entry point
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
+#ifdef LOUDMIX_UI_PREVIEW
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.UiPreview");
+    if (false) {
+#else
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+#endif
         HWND other = FindWindowW(kWndClass, nullptr);
         if (other) PostMessageW(other, WM_SHOWME, 0, 0);
         return 0;
@@ -256,7 +261,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     LoadSettings(g_eng, g_ui);
+#ifndef LOUDMIX_UI_PREVIEW
     g_eng.Start();
+#endif
 
     WNDCLASSEXW wc = {sizeof(wc)};
     wc.style = CS_CLASSDC;
@@ -282,6 +289,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     hgt = std::max(hgt, (int)(700 * g_scale));
     w = std::min(w, (int)(work.right - work.left));
     hgt = std::min(hgt, (int)(work.bottom - work.top));
+#ifdef LOUDMIX_UI_PREVIEW
+    if (const char* pw = getenv("LOUDMIX_PREVIEW_W")) w = atoi(pw);
+    if (const char* ph = getenv("LOUDMIX_PREVIEW_H")) hgt = atoi(ph);
+#endif
     g_hwnd = CreateWindowExW(0, kWndClass, L"Loudmix", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, hgt, nullptr, nullptr, inst, nullptr);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
@@ -306,7 +317,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         g_visible = false;
         g_trayHintShown = true;
     } else {
+#ifdef LOUDMIX_UI_PREVIEW
+        ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
+#else
         ShowWindow(g_hwnd, SW_SHOWDEFAULT);
+#endif
         UpdateWindow(g_hwnd);
     }
 
