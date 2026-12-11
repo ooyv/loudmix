@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 633 32" width="633" height="32" font-family="'Segoe UI Variable Display','Segoe UI',-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
+  <defs>
+    <linearGradient id="neon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFEC5C"/><stop offset=".45" stop-color="#FF9628"/><stop offset="1" stop-color="#FF2E88"/>
+    </linearGradient>
+    <linearGradient id="neonH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFEC5C"/><stop offset=".45" stop-color="#FF9628"/><stop offset="1" stop-color="#FF2E88"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter></defs>
+  <g transform="translate(0,0)">
+    <rect width="135" height="30" rx="8" fill="#17121f"/>
+    <rect x="69" width="66" height="30" rx="8" fill="url(#neonH)"/>
+    <rect x="69" width="10" height="30" fill="url(#neonH)"/>
+    <rect width="135" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
+    <text x="35" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">VERSION</text>
+    <text x="102" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">v1.1.0</text>
+  </g>
+  <g transform="translate(145,0)">
+    <rect width="144" height="30" rx="8" fill="#17121f"/>
+    <rect x="69" width="74" height="30" rx="8" fill="url(#neonH)"/>
+    <rect x="69" width="10" height="30" fill="url(#neonH)"/>
+    <rect width="144" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
+    <text x="35" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">WINDOWS</text>
+    <text x="106" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">10 · 11</text>
+  </g>
+  <g transform="translate(299,0)">
+    <rect width="110" height="30" rx="8" fill="#17121f"/>
+    <rect x="45" width="66" height="30" rx="8" fill="url(#neonH)"/>
+    <rect x="45" width="10" height="30" fill="url(#neonH)"/>
+    <rect width="110" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
+    <text x="22" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">SIZE</text>
+    <text x="78" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">3.9 MB</text>
+  </g>
+  <g transform="translate(419,0)">
+    <rect width="85" height="30" rx="8" fill="#17121f"/>
+    <rect x="37" width="48" height="30" rx="8" fill="url(#neonH)"/>
+    <rect x="37" width="10" height="30" fill="url(#neonH)"/>
+    <rect width="85" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
+    <text x="18" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">CPU</text>
+    <text x="61" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">&lt; 1%</text>
+  </g>
+  <g transform="translate(514,0)">
+    <rect width="118" height="30" rx="8" fill="#17121f"/>
+    <rect x="69" width="48" height="30" rx="8" fill="url(#neonH)"/>
+    <rect x="69" width="10" height="30" fill="url(#neonH)"/>
+    <rect width="118" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
+    <text x="35" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">INSTALL</text>
+    <text x="94" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">NONE</text>
+  </g>
+</svg>
