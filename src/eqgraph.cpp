@@ -87,16 +87,19 @@ bool DrawEqGraph(Engine& e, float height, int& selected) {
     float totalW = ImGui::GetContentRegionAvail().x;
     float gx = origin.x + labelW, gw = totalW - labelW;
     float headH = 26 * s;
-    static const struct { const char* name; float f0, f1; } regions[] = {
-        {"SUB BASS", 20, 60}, {"BASS", 60, 250}, {"LOW MIDS", 250, 500}, {"MID RANGE", 500, 2000}, {"UPPER MIDS", 2000, 4000}, {"HIGHS", 4000, 20000}};
+    // full name, then shorter ones for narrow windows (a box is never left empty)
+    static const struct { const char* names[3]; float f0, f1; } regions[] = {
+        {{"SUB BASS", "SUB", "SUB"}, 20, 60},        {{"BASS", "BASS", "BASS"}, 60, 250},
+        {{"LOW MIDS", "LOW MID", "LOW"}, 250, 500},  {{"MID RANGE", "MIDS", "MID"}, 500, 2000},
+        {{"UPPER MIDS", "HI MID", "HI"}, 2000, 4000}, {{"HIGHS", "HIGHS", "HIGH"}, 4000, 20000}};
     for (auto& r : regions) {
         float xa = FreqToX(r.f0, gx, gw) + 1.5f * s, xb = FreqToX(r.f1, gx, gw) - 1.5f * s;
         dl->AddRectFilled(ImVec2(xa, origin.y), ImVec2(xb, origin.y + headH), U32(Col::card2), 4 * s);
-        float fs = ImGui::GetStyle().FontSizeBase * 0.72f;
-        ImGui::PushFont(g_fontBold, fs);
-        ImVec2 ts = ImGui::CalcTextSize(r.name);
-        if (ts.x >= xb - xa - 4 * s) { ImGui::PopFont(); ImGui::PushFont(g_fontBold, fs * 0.82f); ts = ImGui::CalcTextSize(r.name); }
-        if (ts.x < xb - xa - 4 * s) dl->AddText(ImVec2((xa + xb - ts.x) / 2, origin.y + (headH - ts.y) / 2), U32(Col::dim), r.name);
+        ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 0.78f);
+        const char* txt = r.names[0];
+        ImVec2 ts = ImGui::CalcTextSize(txt);
+        for (int k = 1; k < 3 && ts.x > xb - xa - 8 * s; k++) { txt = r.names[k]; ts = ImGui::CalcTextSize(txt); }
+        if (ts.x <= xb - xa - 4 * s) dl->AddText(ImVec2((xa + xb - ts.x) / 2, origin.y + (headH - ts.y) / 2), U32(Col::dim), txt);
         ImGui::PopFont();
     }
     float gy = origin.y + headH + 6 * s, gh = height - headH - 6 * s - 24 * s;

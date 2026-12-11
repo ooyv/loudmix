@@ -15,7 +15,7 @@
     <path d="M69.4,0 H129.0 Q137.0,0 137.0,8 V22 Q137.0,30 129.0,30 H69.4 Z" fill="url(#neonH)"/>
     <rect width="137" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
     <text x="35" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">VERSION</text>
-    <text x="103" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">v1.2.0</text>
+    <text x="103" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">v1.2.1</text>
   </g>
   <g transform="translate(147,0)">
     <rect width="146" height="30" rx="8" fill="#17121f"/>
