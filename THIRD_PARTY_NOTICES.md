@@ -3,9 +3,9 @@
 Loudmix is made by ooyv, designed and coded together with Claude (Anthropic).
 It includes or is built with the open-source software below. Each one keeps its own license, copied here unchanged.
 
-**VB-CABLE** (https://vb-audio.com/Cable/) by VB-Audio Software is included unmodified as its own driver package.
-It is not open source: VB-CABLE is donationware, all participations are welcome (www.vb-cable.com).
-Loudmix only opens VB-Audio's own installer.
+Loudmix works with **VB-CABLE** (https://vb-audio.com/Cable/), a separate free driver by VB-Audio Software.
+VB-CABLE is not part of Loudmix and not open source: users install it from VB-Audio's website.
+VB-CABLE is donationware, all participations are welcome (www.vb-cable.com).
 
 ---
 

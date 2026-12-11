@@ -5,10 +5,20 @@
 set -e
 cd "$(dirname "$0")"
 UPDATE_REPO="${UPDATE_REPO:-}"
+# BUNDLE_VBCABLE=1 puts the VB-CABLE driver pack inside the exe. VB-Audio's license does not allow that in a
+# product you hand out without their agreement - public builds leave it at 0 and send users to vb-audio.com.
+BUNDLE_VBCABLE="${BUNDLE_VBCABLE:-0}"
 ZIG=third_party/zig/zig-x86_64-windows-0.17.1/zig.exe
 IMGUI=third_party/imgui
 RN=third_party/rnnoise
 mkdir -p build/obj build/rn
+if [ "$BUNDLE_VBCABLE" = "1" ]; then
+  [ -f third_party/vbcable/VBCABLE_Driver_Pack46.zip ] || { echo "BUNDLE_VBCABLE=1 needs third_party/vbcable/VBCABLE_Driver_Pack46.zip"; exit 1; }
+  echo '200 RCDATA "../third_party/vbcable/VBCABLE_Driver_Pack46.zip"' > build/bundle.rc
+  echo "Bundling VB-CABLE (only with VB-Audio's agreement!)"
+else
+  echo '// VB-CABLE not bundled' > build/bundle.rc
+fi
 CXXFLAGS="-target x86_64-windows-gnu -std=c++17 -O2 -DNDEBUG -DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DUNICODE -D_UNICODE -I$IMGUI -I$RN/include -Isrc -ffunction-sections -fdata-sections -fno-exceptions -Wno-unused-command-line-argument"
 fail=0
 # third-party objects only need building once
