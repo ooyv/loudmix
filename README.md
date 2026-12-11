@@ -203,7 +203,7 @@ UPDATE_REPO=ooyv/loudmix ./build.sh         # creates a build that checks this r
 |---|---|
 | `src/` | the app: `engine.cpp` (audio engine), `ui.cpp` (interface), `updater.cpp` and more |
 | `res/` | icon, manifest, version info |
-| `tools/` | icon and README art generators |
+| `tools/` | icon, README art and license notice generators |
 | `docs/` | README images |
 | `third_party/` | Dear ImGui, RNNoise, the VB-CABLE driver pack (Zig is not included) |
 
@@ -211,10 +211,33 @@ UPDATE_REPO=ooyv/loudmix ./build.sh         # creates a build that checks this r
 
 ## Credits
 
-- **[VB-CABLE](https://vb-audio.com/Cable/)** by VB-Audio Software (www.vb-cable.com), the virtual audio cable driver.
-  - VB-CABLE is donationware, and all participations are welcome.
-  - It's included unmodified, and Loudmix opens VB-Audio's own installer.
-- **[Dear ImGui](https://github.com/ocornut/imgui)** by Omar Cornut, MIT license.
-- **[RNNoise](https://github.com/xiph/rnnoise)** by Xiph.Org / Jean-Marc Valin, BSD license.
+### Made by
 
-<p align="center"><sub>Made with ⚡ for loud friends.</sub></p>
+- **[ooyv](https://github.com/ooyv)**: idea, design direction and testing.
+- **[Claude](https://claude.ai)** (Claude Opus 5.5 in Claude Code, by [Anthropic](https://www.anthropic.com)), an AI model that worked with ooyv on the whole app:
+  - the audio engine, Mic Studio and the interface;
+  - the icon, the updater, this page and its artwork.
+
+### Inside Loudmix.exe
+
+| Component | What it does | License |
+|---|---|---|
+| [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut | The user interface | MIT |
+| [RNNoise](https://github.com/xiph/rnnoise) by Jean-Marc Valin, Xiph.Org, Mozilla and Amazon (includes [KISS FFT](https://github.com/mborgerding/kissfft) by Mark Borgerding) | AI noise removal | BSD-3-Clause |
+| [LLVM libc++, libc++abi, libunwind](https://libcxx.llvm.org) | The C++ standard library | Apache-2.0 with LLVM exception |
+| [mingw-w64](https://www.mingw-w64.org) runtime | Windows startup code and headers | ZPL-2.1 |
+| [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio Software (www.vb-cable.com) | The virtual microphone driver, included unmodified. Loudmix opens VB-Audio's own installer. | Donationware: all participations are welcome |
+
+### Used to build it
+
+| Tool | Used for | License |
+|---|---|---|
+| [Zig](https://ziglang.org) | Compiler toolchain (Clang/LLVM, compiler-rt) | MIT |
+| [Python](https://www.python.org) and [Pillow](https://python-pillow.org) | Drawing the icon and the README artwork | PSF / MIT-CMU |
+| [Git for Windows](https://gitforwindows.org) | Build shell and version control | GPL-2.0 (tool only, not in the exe) |
+
+Microsoft Defender scans every release. Windows provides the fonts, the audio system (WASAPI) and Direct3D, so they aren't bundled.
+
+The full license texts are in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. They're also inside the app, under **Settings → About → Open-source licenses**.
+
+<p align="center"><sub>Made with ⚡ for loud friends by ooyv &amp; Claude.</sub></p>
