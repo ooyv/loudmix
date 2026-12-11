@@ -176,7 +176,7 @@ def badges(ver, mb):
 
 def flow():
     W, H = 1010, 330
-    srcs = [("🎵", "Brave / Spotify", "music, videos"), ("🎮", "Any game", "or any other app"), ("🎙️", "Your mic", "your voice")]
+    srcs = [("🎵", "Any browser", "YouTube, Twitch, music…"), ("🎮", "Any game", "or any other app"), ("🎙️", "Your mic", "your voice")]
     cards, paths = [], []
     for i, (ic, t, sub) in enumerate(srcs):
         y = 30 + i * 100

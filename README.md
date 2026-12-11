@@ -61,7 +61,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
   <tr>
     <td width="50%" valign="top">
       <h3>🎵 Play any app into your mic</h3>
-      Pick Brave, Spotify, a game or anything else, and your friends hear it with you.
+      Pick any browser (Chrome, Edge, Firefox, Opera, Brave…), Spotify, a game or anything else, and your friends hear it with you.
       <ul>
         <li><b>Friends</b> slider: how loud they hear it</li>
         <li><b>You</b> slider: how loud you hear it</li>

@@ -486,7 +486,7 @@ void DrawMixer() {
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0, S(2)));
-    if (AccentButton(I_ADD "  Add app (Brave, Spotify, a game...)")) {
+    if (AccentButton(I_ADD "  Add app (browser, Spotify, a game...)")) {
         g_appList = ListAudioApps(true);
         ImGui::OpenPopup("Add an app");
     }
@@ -1351,7 +1351,7 @@ void DrawWelcome() {
     if (!U->seenWelcome) { ImGui::OpenPopup("Welcome to Loudmix"); U->seenWelcome = true; }
     ImGui::SetNextWindowSize(ImVec2(S(540), 0), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Welcome to Loudmix", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("Loudmix mixes your mic with any app (Brave, Spotify, a game...) into a virtual mic your friends hear.");
+        ImGui::TextWrapped("Loudmix mixes your mic with any app - any browser (Chrome, Edge, Firefox, Opera, Brave...), Spotify, a game... - into a virtual mic your friends hear.");
         ImGui::Dummy(ImVec2(0, S(4)));
         ImGui::TextWrapped("1. Install the virtual mic (one click, needs admin once).");
         ImGui::TextWrapped("2. In Discord, choose \"CABLE Output (VB-Audio Virtual Cable)\" as your input device, and turn off Discord's "

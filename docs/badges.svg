@@ -29,7 +29,7 @@
     <path d="M44.8,0 H110.4 Q118.4,0 118.4,8 V22 Q118.4,30 110.4,30 H44.8 Z" fill="url(#neonH)"/>
     <rect width="118" height="30" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
     <text x="22" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">SIZE</text>
-    <text x="82" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">3.9 MB</text>
+    <text x="82" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">4.0 MB</text>
   </g>
   <g transform="translate(431,0)">
     <rect width="87" height="30" rx="8" fill="#17121f"/>
