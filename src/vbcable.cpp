@@ -1,4 +1,6 @@
-// Loudmix - launches the embedded, unmodified VB-CABLE package (VB-Audio, www.vb-cable.com).
+// Loudmix - VB-CABLE (VB-Audio, www.vb-cable.com) helpers.
+// Public builds do NOT contain VB-CABLE: Loudmix sends the user to VB-Audio's official page instead.
+// Builds made with BUNDLE_VBCABLE=1 (only with VB-Audio's agreement) launch the embedded, unmodified package.
 // The original zip is stored as a resource. We unpack it with Windows' own tar.exe, check that the
 // setup program carries a valid digital signature, then open VB-Audio's installer so the user can
 // read its license and click Install (or Remove) themselves.
@@ -23,6 +25,15 @@ static bool SignatureValid(const std::wstring& file) {
     wd.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust((HWND)INVALID_HANDLE_VALUE, &action, &wd);
     return r == ERROR_SUCCESS;
+}
+
+bool VbCableBundled() {
+    return FindResourceW(nullptr, MAKEINTRESOURCEW(200), MAKEINTRESOURCEW(10) /*RT_RCDATA*/) != nullptr;
+}
+
+void OpenVbCablePage() {
+    ShellExecuteW(nullptr, L"open", L"https://vb-audio.com/Cable/", nullptr, nullptr, SW_SHOWNORMAL);
+    Log("opened VB-CABLE download page");
 }
 
 bool LaunchVbCableSetup(HWND owner, std::string& err) {

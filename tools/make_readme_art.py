@@ -149,13 +149,13 @@ def download_button(ver, mb):
   </g>
   <path d="M{bx + 38},{by + bh / 2 + 20} H{bx + 66}" stroke="{PINK}" stroke-width="4" stroke-linecap="round"/>
   <text x="{bx + 102}" y="{by + 50}" font-size="31" font-weight="800" fill="#1a0712">Download for Windows</text>
-  <text x="{bx + 103}" y="{by + 78}" font-size="16.5" font-weight="600" fill="#3d0f22" fill-opacity=".85">Loudmix v{ver}  ·  {mb:.1f} MB  ·  one .exe, nothing to install</text>
+  <text x="{bx + 103}" y="{by + 78}" font-size="16.5" font-weight="600" fill="#3d0f22" fill-opacity=".85">Loudmix v{ver}  ·  {mb:.1f} MB  ·  one .exe, no installer</text>
 </svg>
 """
 
 
 def badges(ver, mb):
-    items = [("VERSION", f"v{ver}"), ("WINDOWS", "10 · 11"), ("SIZE", f"{mb:.1f} MB"), ("CPU", "&lt; 1%"), ("INSTALL", "NONE")]
+    items = [("VERSION", f"v{ver}"), ("WINDOWS", "10 · 11"), ("SIZE", f"{mb:.1f} MB"), ("CPU", "&lt; 1%"), ("INSTALLER", "NONE")]
     x, out, h = 0, [], 30
     for label, value in items:
         vlen = len(value.replace("&lt;", "<"))

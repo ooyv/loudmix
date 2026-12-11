@@ -87,10 +87,36 @@ bool IsVoiceChatApp(const std::wstring& exe) {
     return false;
 }
 
+static bool g_cableGuide = false;  // "Get the virtual mic" guide (builds without the bundled pack)
+
 void InstallCable(const char* okMsg) {
+    if (!VbCableBundled()) { g_cableGuide = true; return; }
     std::string err;
     if (LaunchVbCableSetup(g_hwnd, err)) Toast(okMsg);
     else Toast(err);
+}
+
+static void DrawCableGuide() {
+    if (g_cableGuide) { ImGui::OpenPopup("Get the virtual mic"); g_cableGuide = false; }
+    ImGui::SetNextWindowSize(ImVec2(S(560), 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Get the virtual mic", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (E->cableInstalled) {
+        ImGui::TextColored(Col::green, I_CHECK "  VB-CABLE is installed. You're ready.");
+        ImGui::Dummy(ImVec2(0, S(4)));
+    }
+    ImGui::TextWrapped("Loudmix sends your sound through VB-CABLE, a free virtual audio driver made by VB-Audio Software. "
+                       "You install it once, from VB-Audio's own website:");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    ImGui::TextWrapped("1. Click \"Open download page\" and download the VB-CABLE Driver Pack (a .zip file).");
+    ImGui::TextWrapped("2. Unzip it, right-click VBCABLE_Setup_x64.exe and choose \"Run as administrator\", then click \"Install Driver\".");
+    ImGui::TextWrapped("3. Restart your PC. Loudmix finds the virtual mic by itself.");
+    ImGui::Dummy(ImVec2(0, S(4)));
+    Dim("VB-CABLE is donationware by VB-Audio Software (www.vb-cable.com). All participations are welcome.");
+    ImGui::Dummy(ImVec2(0, S(6)));
+    if (AccentButton(I_PEOPLE "  Open download page", ImVec2(S(230), 0))) OpenVbCablePage();
+    ImGui::SameLine();
+    if (GhostButton("Close", ImVec2(S(120), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 // ------------------------------------------------------------------ hotkey recording
@@ -1227,9 +1253,14 @@ void DrawSettings() {
     CardBegin("##vm", "Virtual mic (VB-CABLE)", nullptr, I_PEOPLE);
     ImGui::TextColored(E->cableInstalled ? Col::green : Col::warn, E->cableInstalled ? I_CHECK "  Installed" : I_WARN "  Not installed");
     ImGui::SameLine();
-    if (GhostButton(E->cableInstalled ? "Open setup (repair / remove)" : "Install virtual mic"))
-        InstallCable("VB-CABLE setup opened. Click Install Driver (or Remove Driver).");
-    Dim("1. Install the virtual mic once (needs admin, works offline).\n"
+    const bool bundled = VbCableBundled();
+    if (GhostButton(E->cableInstalled ? (bundled ? "Open setup (repair / remove)" : "VB-CABLE website") : "Install virtual mic")) {
+        if (E->cableInstalled && !bundled) OpenVbCablePage();
+        else InstallCable("VB-CABLE setup opened. Click Install Driver (or Remove Driver).");
+    }
+    Dim("%s", bundled ? "1. Install the virtual mic once (needs admin, works offline)."
+                      : "1. Install the free VB-CABLE virtual mic once (Loudmix shows you how).");
+    Dim(
         "2. In Discord (or your game): Settings > Voice > Input Device = \"CABLE Output (VB-Audio Virtual Cable)\".\n"
         "3. In Discord turn OFF Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control, and set Input Sensitivity "
         "by hand - otherwise Discord filters out music and squashes earrape. Use Loudmix's AI noise removal instead.");
@@ -1316,8 +1347,10 @@ void DrawSettings() {
     Dim("Built with Dear ImGui (MIT, Omar Cornut), RNNoise (BSD-3-Clause, Xiph.Org / Jean-Marc Valin / Mozilla / Amazon, "
         "includes KISS FFT by Mark Borgerding), LLVM libc++ (Apache-2.0 with LLVM exception), the mingw-w64 runtime (ZPL-2.1) "
         "and the Zig toolchain (MIT).");
-    Dim("The virtual mic is VB-CABLE by VB-Audio Software (www.vb-cable.com), included unmodified. "
-        "VB-CABLE is donationware, all participations are welcome.");
+    Dim("%s", VbCableBundled() ? "The virtual mic is VB-CABLE by VB-Audio Software (www.vb-cable.com), included unmodified. "
+                           "VB-CABLE is donationware, all participations are welcome."
+                         : "The virtual mic is VB-CABLE, a free driver by VB-Audio Software (www.vb-cable.com), installed "
+                           "separately from VB-Audio's website. VB-CABLE is donationware, all participations are welcome.");
     ImGui::Dummy(ImVec2(0, S(2)));
     if (GhostButton("Open-source licenses")) ImGui::OpenPopup("Open-source licenses");
     DrawLicenses();
@@ -1353,13 +1386,14 @@ void DrawWelcome() {
     if (ImGui::BeginPopupModal("Welcome to Loudmix", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("Loudmix mixes your mic with any app - any browser (Chrome, Edge, Firefox, Opera, Brave...), Spotify, a game... - into a virtual mic your friends hear.");
         ImGui::Dummy(ImVec2(0, S(4)));
-        ImGui::TextWrapped("1. Install the virtual mic (one click, needs admin once).");
+        ImGui::TextWrapped(VbCableBundled() ? "1. Install the virtual mic (one click, needs admin once)."
+                                            : "1. Install the free VB-CABLE virtual mic (Loudmix shows you how, it takes a minute).");
         ImGui::TextWrapped("2. In Discord, choose \"CABLE Output (VB-Audio Virtual Cable)\" as your input device, and turn off Discord's "
                            "noise suppression / echo cancellation / auto gain.");
         ImGui::TextWrapped("3. In Mixer click \"Add app\". In Mic Studio pick a voice preset like Deep Voice.");
         ImGui::Dummy(ImVec2(0, S(6)));
         if (!E->cableInstalled) {
-            if (AccentButton(I_PEOPLE "  Install virtual mic now", ImVec2(S(250), 0))) {
+            if (AccentButton(VbCableBundled() ? I_PEOPLE "  Install virtual mic now" : I_PEOPLE "  Get the virtual mic", ImVec2(S(250), 0))) {
                 InstallCable("In the VB-CABLE window click \"Install Driver\".");
                 ImGui::CloseCurrentPopup();
             }
@@ -1437,6 +1471,7 @@ void UiFrame() {
     ImGui::EndChild();
     ImGui::PopStyleVar();
     DrawWelcome();
+    DrawCableGuide();
     DrawToast();
     ImGui::End();
     E->p.earrapeUiHeld = g_erHeld;

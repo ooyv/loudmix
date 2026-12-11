@@ -7,6 +7,8 @@ third_party/zig-index.json
 third_party/imgui/examples/
 third_party/imgui/docs/
 third_party/imgui/misc/
+# VB-CABLE driver pack: never published, only used for BUNDLE_VBCABLE=1 builds
+third_party/vbcable/
 # local files
 *.ini
 *.log

@@ -209,4 +209,6 @@ std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const st
 // decode.cpp
 bool DecodeAudioFile(const std::wstring& path, std::vector<float>& out, int maxSeconds);
 // vbcable.cpp
-bool LaunchVbCableSetup(HWND owner, std::string& err);
+bool LaunchVbCableSetup(HWND owner, std::string& err);  // only in builds made with BUNDLE_VBCABLE=1
+bool VbCableBundled();                                  // true when the VB-CABLE pack is inside this exe
+void OpenVbCablePage();                                 // VB-Audio's official VB-CABLE page in the browser

@@ -13,7 +13,7 @@
     <img src="docs/download.svg" width="440" alt="Download Loudmix for Windows">
   </a>
   <br>
-  <sub>The button downloads <b>Loudmix.exe</b> straight away: one file, nothing to install. <a href="https://github.com/ooyv/loudmix/releases">All versions & what's new</a></sub>
+  <sub>The button downloads <b>Loudmix.exe</b> straight away: one file, no installer. <a href="https://github.com/ooyv/loudmix/releases">All versions & what's new</a></sub>
 </p>
 
 <br>
@@ -26,7 +26,7 @@
     </td>
     <td align="center" width="33%">
       <h3>② Run it</h3>
-      Double-click it. The first time, say yes to the free <b>VB-CABLE</b> virtual mic and restart your PC.
+      Double-click it. The first time, Loudmix shows you how to get the free <b>VB-CABLE</b> virtual mic from VB-Audio's website. Install it once, then restart your PC.
     </td>
     <td align="center" width="33%">
       <h3>③ Pick it in Discord</h3>
@@ -110,7 +110,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
     <td width="50%" valign="top">
       <h3>⚡ Light and self-updating</h3>
       <ul>
-        <li>One 4 MB exe: under 1% CPU, about 70 MB RAM</li>
+        <li>One small exe (under 3 MB): under 1% CPU, about 70 MB RAM</li>
         <li>Soundboard with hotkeys</li>
         <li>5 color themes and a system tray icon</li>
         <li>Updates itself in one click and keeps your settings</li>
@@ -125,9 +125,15 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
 <details>
 <summary><b>Do I need to install anything?</b></summary>
 <br>
-No. Loudmix is a single exe.
+Loudmix itself is a single exe with no installer.
 
-The only extra piece is <b>VB-CABLE</b>, the free virtual microphone your voice chat listens to. It's already inside Loudmix, which opens VB-Audio's own installer the first time. After you install it, restart your PC.
+It needs one free driver: <b>VB-CABLE</b> by VB-Audio Software, the virtual microphone your voice chat listens to. The first time, Loudmix walks you through it:
+
+1. Download the VB-CABLE Driver Pack from [vb-audio.com/Cable](https://vb-audio.com/Cable/).
+2. Unzip it, right-click <code>VBCABLE_Setup_x64.exe</code>, choose <b>Run as administrator</b>, and click <b>Install Driver</b>.
+3. Restart your PC.
+
+You only do this once.
 </details>
 
 <details>
@@ -191,6 +197,8 @@ Loudmix is native C++17 with Dear ImGui and Direct3D 11. It builds with the port
 UPDATE_REPO=ooyv/loudmix ./build.sh         # creates a build that checks this repo for updates
 ```
 
+Public builds don't contain VB-CABLE. `BUNDLE_VBCABLE=1` puts the driver pack, from `third_party/vbcable/`, inside the exe. Only use it with VB-Audio's agreement: their license doesn't allow building VB-CABLE into another product's install.
+
 **Release**
 
 1. Raise `APP_VERSION` in `src/common.h`, plus `FILEVERSION` and `PRODUCTVERSION` in `res/app.rc`.
@@ -205,7 +213,7 @@ UPDATE_REPO=ooyv/loudmix ./build.sh         # creates a build that checks this r
 | `res/` | icon, manifest, version info |
 | `tools/` | icon, README art and license notice generators |
 | `docs/` | README images |
-| `third_party/` | Dear ImGui, RNNoise, the VB-CABLE driver pack (Zig is not included) |
+| `third_party/` | Dear ImGui and RNNoise (Zig and VB-CABLE are not included) |
 
 </details>
 
@@ -226,7 +234,12 @@ UPDATE_REPO=ooyv/loudmix ./build.sh         # creates a build that checks this r
 | [RNNoise](https://github.com/xiph/rnnoise) by Jean-Marc Valin, Xiph.Org, Mozilla and Amazon (includes [KISS FFT](https://github.com/mborgerding/kissfft) by Mark Borgerding) | AI noise removal | BSD-3-Clause |
 | [LLVM libc++, libc++abi, libunwind](https://libcxx.llvm.org) | The C++ standard library | Apache-2.0 with LLVM exception |
 | [mingw-w64](https://www.mingw-w64.org) runtime | Windows startup code and headers | ZPL-2.1 |
-| [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio Software (www.vb-cable.com) | The virtual microphone driver, included unmodified. Loudmix opens VB-Audio's own installer. | Donationware: all participations are welcome |
+
+### Works with
+
+- **[VB-CABLE](https://vb-audio.com/Cable/)** by VB-Audio Software (www.vb-cable.com), the virtual microphone driver.
+  - It's not part of Loudmix: users install it from VB-Audio's website.
+  - VB-CABLE is donationware, and all participations are welcome.
 
 ### Used to build it
 
