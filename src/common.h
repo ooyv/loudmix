@@ -21,7 +21,7 @@
 
 #define APP_NAME     "Loudmix"
 #define APP_NAME_W   L"Loudmix"
-#define APP_VERSION  "1.1.0"
+#define APP_VERSION  "1.1.1"
 
 static constexpr int   kRate     = 48000;   // engine sample rate
 static constexpr int   kMaxBlock = 16384;   // max frames processed per render call

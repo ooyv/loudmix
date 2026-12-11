@@ -1191,6 +1191,7 @@ void SwitchRowA(const char* label, std::atomic<bool>& v) {
     v = b;
 }
 
+static void DrawLicenses();
 void DrawSettings() {
     Params& p = E->p;
     if (g_devVersionSeen != E->devicesVersion) {
@@ -1310,10 +1311,39 @@ void DrawSettings() {
     ImGui::Dummy(ImVec2(0, S(4)));
     CardBegin("##about", "About", nullptr, I_INFO);
     ImGui::Text("Loudmix %s - virtual mixer for Windows 10 (2004+) and 11", APP_VERSION);
-    Dim("Uses Dear ImGui (MIT) and RNNoise (BSD, Xiph.Org / Mozilla). The virtual mic is VB-CABLE by VB-Audio Software "
-        "(www.vb-cable.com), included unmodified. VB-CABLE is donationware, all participations are welcome.");
+    Dim("Made by ooyv. Designed and coded together with Claude, an AI model by Anthropic.");
+    ImGui::Dummy(ImVec2(0, S(2)));
+    Dim("Built with Dear ImGui (MIT, Omar Cornut), RNNoise (BSD-3-Clause, Xiph.Org / Jean-Marc Valin / Mozilla / Amazon, "
+        "includes KISS FFT by Mark Borgerding), LLVM libc++ (Apache-2.0 with LLVM exception), the mingw-w64 runtime (ZPL-2.1) "
+        "and the Zig toolchain (MIT).");
+    Dim("The virtual mic is VB-CABLE by VB-Audio Software (www.vb-cable.com), included unmodified. "
+        "VB-CABLE is donationware, all participations are welcome.");
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (GhostButton("Open-source licenses")) ImGui::OpenPopup("Open-source licenses");
+    DrawLicenses();
     CardEnd();
     EndGrid();
+}
+
+// ================================================================== open-source licenses
+static void DrawLicenses() {
+    ImGui::SetNextWindowSize(ImVec2(S(720), S(520)), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Open-source licenses", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    static const char* text = nullptr;
+    static size_t len = 0;
+    if (!text) {
+        HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(201), MAKEINTRESOURCEW(10) /*RT_RCDATA*/);
+        HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+        text = g ? (const char*)LockResource(g) : "";
+        len = r && text ? SizeofResource(nullptr, r) : 0;
+    }
+    const float btnH = ImGui::GetFrameHeight() + S(8);
+    ImGui::BeginChild("##lic", ImVec2(0, -btnH), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    if (len) ImGui::TextUnformatted(text, text + len);
+    else ImGui::TextUnformatted("License text not found in this build.");
+    ImGui::EndChild();
+    if (AccentButton("Close", ImVec2(S(120), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 // ================================================================== welcome + toast
