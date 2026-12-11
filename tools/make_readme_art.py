@@ -154,12 +154,14 @@ def badges(ver, mb):
     x, out, h = 0, [], 30
     for label, value in items:
         vlen = len(value.replace("&lt;", "<"))
-        lw, vw = 12 + 8.2 * len(label), 14 + 8.6 * vlen
+        lw = 12 + 8.2 * len(label)
+        vw = 16 + (9.6 if value.isupper() else 8.6) * vlen
+        w = lw + vw
+        seg = f"M{lw:.1f},0 H{w - 8:.1f} Q{w:.1f},0 {w:.1f},8 V{h - 8} Q{w:.1f},{h} {w - 8:.1f},{h} H{lw:.1f} Z"
         out.append(f"""
   <g transform="translate({x:.0f},0)">
     <rect width="{lw + vw:.0f}" height="{h}" rx="8" fill="#17121f"/>
-    <rect x="{lw:.0f}" width="{vw:.0f}" height="{h}" rx="8" fill="url(#neonH)"/>
-    <rect x="{lw:.0f}" width="10" height="{h}" fill="url(#neonH)"/>
+    <path d="{seg}" fill="url(#neonH)"/>
     <rect width="{lw + vw:.0f}" height="{h}" rx="8" fill="none" stroke="#fff" stroke-opacity=".12"/>
     <text x="{lw / 2:.0f}" y="20" text-anchor="middle" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#b9add0">{label}</text>
     <text x="{lw + vw / 2:.0f}" y="20.5" text-anchor="middle" font-size="13.5" font-weight="800" fill="#1a0712">{value}</text>
@@ -173,7 +175,7 @@ def badges(ver, mb):
 
 
 def flow():
-    W, H = 1100, 330
+    W, H = 1010, 330
     srcs = [("🎵", "Brave / Spotify", "music, videos"), ("🎮", "Any game", "or any other app"), ("🎙️", "Your mic", "your voice")]
     cards, paths = [], []
     for i, (ic, t, sub) in enumerate(srcs):
@@ -182,7 +184,7 @@ def flow():
     <rect x="20" y="{y}" width="250" height="76" rx="18" fill="#17121f" stroke="#fff" stroke-opacity=".10"/>
     <text x="52" y="{y + 49}" font-size="30" text-anchor="middle">{ic}</text>
     <text x="84" y="{y + 34}" font-size="19" font-weight="700" fill="#f3edff">{t}</text>
-    <text x="84" y="{y + 57}" font-size="14.5" fill="#9e93b5">{sub}</text>""")
+    <text x="84" y="{y + 57}" font-size="15.5" fill="#9e93b5">{sub}</text>""")
         paths.append(f'<path class="pipe" d="M270,{y + 38} C360,{y + 38} 360,165 450,165" style="animation-delay:{-i * .4:.1f}s"/>')
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}">
   <defs>{neon_defs()}
@@ -202,15 +204,15 @@ def flow():
   <rect x="450" y="55" width="220" height="220" rx="34" fill="#120c1b" stroke="url(#neonH)" stroke-opacity=".6" stroke-width="2"/>
   {logo(505, 75, 110)}
   <text x="560" y="222" text-anchor="middle" font-size="24" font-weight="900" letter-spacing="2"><tspan fill="url(#neonH)">LOUD</tspan><tspan fill="#fff">MIX</tspan></text>
-  <text x="560" y="250" text-anchor="middle" font-size="13.5" fill="#b9add0">EQ · AI denoise · FX · earrape</text>
+  <text x="560" y="250" text-anchor="middle" font-size="16" fill="#b9add0">EQ · AI denoise · earrape</text>
   <path class="pipe2" d="M670,165 L820,165"/>
-  <text x="745" y="148" text-anchor="middle" font-size="13.5" font-weight="600" fill="#b9add0">your own volume</text>
-  <text x="745" y="195" text-anchor="middle" font-size="13.5" font-weight="600" fill="#b9add0">for each app</text>
+  <text x="745" y="146" text-anchor="middle" font-size="16" font-weight="600" fill="#b9add0">your own volume</text>
+  <text x="745" y="198" text-anchor="middle" font-size="16" font-weight="600" fill="#b9add0">for each app</text>
   <circle class="ring" cx="925" cy="165" r="62" fill="none" stroke="{PINK}" stroke-width="3"/>
   <circle cx="925" cy="165" r="62" fill="#17121f" stroke="#fff" stroke-opacity=".12"/>
   <text x="925" y="180" text-anchor="middle" font-size="44">🎧</text>
   <text x="925" y="262" text-anchor="middle" font-size="19" font-weight="700" fill="#f3edff">Your friends</text>
-  <text x="925" y="286" text-anchor="middle" font-size="14.5" fill="#9e93b5">on Discord, in-game chat…</text>
+  <text x="925" y="286" text-anchor="middle" font-size="15.5" fill="#9e93b5">on Discord, in-game chat…</text>
 </svg>
 """
 

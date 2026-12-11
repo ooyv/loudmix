@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 330" width="1100" height="330" font-family="'Segoe UI Variable Display','Segoe UI',-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 330" width="1010" height="330" font-family="'Segoe UI Variable Display','Segoe UI',-apple-system,BlinkMacSystemFont,'Helvetica Neue',Arial,sans-serif">
   <defs>
     <linearGradient id="neon" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFEC5C"/><stop offset=".45" stop-color="#FF9628"/><stop offset="1" stop-color="#FF2E88"/>
@@ -26,15 +26,15 @@
     <rect x="20" y="30" width="250" height="76" rx="18" fill="#17121f" stroke="#fff" stroke-opacity=".10"/>
     <text x="52" y="79" font-size="30" text-anchor="middle">🎵</text>
     <text x="84" y="64" font-size="19" font-weight="700" fill="#f3edff">Brave / Spotify</text>
-    <text x="84" y="87" font-size="14.5" fill="#9e93b5">music, videos</text>
+    <text x="84" y="87" font-size="15.5" fill="#9e93b5">music, videos</text>
     <rect x="20" y="130" width="250" height="76" rx="18" fill="#17121f" stroke="#fff" stroke-opacity=".10"/>
     <text x="52" y="179" font-size="30" text-anchor="middle">🎮</text>
     <text x="84" y="164" font-size="19" font-weight="700" fill="#f3edff">Any game</text>
-    <text x="84" y="187" font-size="14.5" fill="#9e93b5">or any other app</text>
+    <text x="84" y="187" font-size="15.5" fill="#9e93b5">or any other app</text>
     <rect x="20" y="230" width="250" height="76" rx="18" fill="#17121f" stroke="#fff" stroke-opacity=".10"/>
     <text x="52" y="279" font-size="30" text-anchor="middle">🎙️</text>
     <text x="84" y="264" font-size="19" font-weight="700" fill="#f3edff">Your mic</text>
-    <text x="84" y="287" font-size="14.5" fill="#9e93b5">your voice</text>
+    <text x="84" y="287" font-size="15.5" fill="#9e93b5">your voice</text>
   <rect x="450" y="55" width="220" height="220" rx="34" fill="#120c1b" stroke="url(#neonH)" stroke-opacity=".6" stroke-width="2"/>
   
   <g>
@@ -45,13 +45,13 @@
     <path d="M571.0,83.8 L532.5,136.6 L556.7,136.6 L547.9,178.4 L589.7,121.2 L566.0,121.2 Z" fill="url(#neon)" filter="url(#glow)"/>
   </g>
   <text x="560" y="222" text-anchor="middle" font-size="24" font-weight="900" letter-spacing="2"><tspan fill="url(#neonH)">LOUD</tspan><tspan fill="#fff">MIX</tspan></text>
-  <text x="560" y="250" text-anchor="middle" font-size="13.5" fill="#b9add0">EQ · AI denoise · FX · earrape</text>
+  <text x="560" y="250" text-anchor="middle" font-size="16" fill="#b9add0">EQ · AI denoise · earrape</text>
   <path class="pipe2" d="M670,165 L820,165"/>
-  <text x="745" y="148" text-anchor="middle" font-size="13.5" font-weight="600" fill="#b9add0">your own volume</text>
-  <text x="745" y="195" text-anchor="middle" font-size="13.5" font-weight="600" fill="#b9add0">for each app</text>
+  <text x="745" y="146" text-anchor="middle" font-size="16" font-weight="600" fill="#b9add0">your own volume</text>
+  <text x="745" y="198" text-anchor="middle" font-size="16" font-weight="600" fill="#b9add0">for each app</text>
   <circle class="ring" cx="925" cy="165" r="62" fill="none" stroke="#FF2E88" stroke-width="3"/>
   <circle cx="925" cy="165" r="62" fill="#17121f" stroke="#fff" stroke-opacity=".12"/>
   <text x="925" y="180" text-anchor="middle" font-size="44">🎧</text>
   <text x="925" y="262" text-anchor="middle" font-size="19" font-weight="700" fill="#f3edff">Your friends</text>
-  <text x="925" y="286" text-anchor="middle" font-size="14.5" fill="#9e93b5">on Discord, in-game chat…</text>
+  <text x="925" y="286" text-anchor="middle" font-size="15.5" fill="#9e93b5">on Discord, in-game chat…</text>
 </svg>
