@@ -3,7 +3,7 @@
 
 struct UiPrefs {
     bool closeToTray = true;
-    bool startInTray = false;
+    bool startWithWindows = true;  // starts hidden in the tray when you sign in (replaces 1.4's startInTray)
     bool seenWelcome = false;
     int winW = 0, winH = 0;
     int theme = 0;

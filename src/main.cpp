@@ -268,6 +268,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     LoadSettings(g_eng, g_ui);
+    ApplyStartWithWindows(g_ui.startWithWindows);  // also keeps the path current after a move
 #ifndef LOUDMIX_UI_PREVIEW
     g_eng.Start();
 #endif
@@ -320,7 +321,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
     ImGui_ImplWin32_Init(g_hwnd);
     UiInit(&g_eng, &g_ui, g_hwnd, justUpdated);
 
-    if (startTray || g_ui.startInTray) {
+    if (startTray) {  // started with Windows
         g_visible = false;
         g_trayHintShown = true;
     } else {

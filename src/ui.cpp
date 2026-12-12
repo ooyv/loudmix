@@ -1414,7 +1414,9 @@ void DrawSettings() {
     SwitchRowA("Protect my ears (limit what I hear to -6 dB)", p.protectEars);
     SwitchRowA("Friends limiter (stops harsh clipping)", p.friendsLimiter);
     SwitchRow("Close button hides Loudmix to the tray", &U->closeToTray);
-    SwitchRow("Start hidden in the tray", &U->startInTray);
+    bool sww = U->startWithWindows;
+    SwitchRow("Start with Windows (hidden in the tray)", &sww);
+    if (sww != U->startWithWindows) { U->startWithWindows = sww; ApplyStartWithWindows(sww); }
     if (GhostButton("Open Loudmix folder")) ShellExecuteW(nullptr, L"open", AppDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     CardEnd();
 
