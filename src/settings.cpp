@@ -36,7 +36,7 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
       << "\ngateOn=" << p.gateOn << "\ngateDb=" << p.gateDb << "\nduckOn=" << p.duckOn << "\nduckDb=" << p.duckDb
       << "\nsbFriends=" << p.sbFriends << "\nsbMe=" << p.sbMe << "\nfriendsMaster=" << p.friendsMaster
       << "\nmeMaster=" << p.meMaster << "\nfriendsLimiter=" << p.friendsLimiter << "\nprotectEars=" << p.protectEars << "\nhideFromRecorders=" << p.hideFromRecorders
-      << "\ncloseToTray=" << ui.closeToTray << "\nstartInTray=" << ui.startInTray << "\nwinW=" << ui.winW
+      << "\ncloseToTray=" << ui.closeToTray << "\nstartWithWindows=" << ui.startWithWindows << "\nwinW=" << ui.winW
       << "\nwinH=" << ui.winH << "\nseenWelcome=" << ui.seenWelcome << "\n";
     for (int i = 0; i < HK_COUNT; i++) o << "hk" << i << "=" << e.hk[i].load() << "\n";
     o << "eqOn=" << p.eqOn << "\ncompOn=" << p.compOn << "\ncompThr=" << p.compThr << "\ncompRatio=" << p.compRatio
@@ -96,7 +96,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "protectEars") p.protectEars = I(v, 1) != 0;
         else if (k == "hideFromRecorders") p.hideFromRecorders = I(v, 1) != 0;
         else if (k == "closeToTray") ui.closeToTray = I(v, 1) != 0;
-        else if (k == "startInTray") ui.startInTray = I(v, 0) != 0;
+        else if (k == "startWithWindows") ui.startWithWindows = I(v, 1) != 0;
         else if (k == "winW") ui.winW = I(v, 0);
         else if (k == "winH") ui.winH = I(v, 0);
         else if (k == "seenWelcome") ui.seenWelcome = I(v, 0) != 0;

@@ -109,6 +109,33 @@ static DWORD WINAPI CleanupOld(LPVOID param) {
     return 0;
 }
 
+void ApplyStartWithWindows(bool on) {
+#ifdef LOUDMIX_UI_PREVIEW
+    (void)on;
+#else
+    const wchar_t* runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#ifdef LOUDMIX_TEST_INSTANCE
+    if (const wchar_t* t = _wgetenv(L"LOUDMIX_TEST_RUN_KEY")) runKey = t;
+    else return;  // test copies never touch the real startup list
+#endif
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, nullptr, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+    if (on) {
+        std::wstring cmd = L"\"" + ThisExe() + L"\" --tray";
+        wchar_t cur[2048];
+        DWORD sz = sizeof(cur), type = 0;
+        bool same = RegQueryValueExW(k, L"Loudmix", nullptr, &type, (BYTE*)cur, &sz) == ERROR_SUCCESS && type == REG_SZ && cmd == cur;
+        if (!same) {
+            RegSetValueExW(k, L"Loudmix", 0, REG_SZ, (const BYTE*)cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+            Log("startup: Loudmix starts with Windows (in the tray)");
+        }
+    } else if (RegDeleteValueW(k, L"Loudmix") == ERROR_SUCCESS) {
+        Log("startup: removed from Windows startup");
+    }
+    RegCloseKey(k);
+#endif
+}
+
 bool InstallIfNeeded() {
     const wchar_t* cmd = GetCommandLineW();
     std::wstring exe = ThisExe(), dir = DirOf(exe), inst = InstallDir(), target = inst + L"Loudmix.exe";

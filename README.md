@@ -160,6 +160,14 @@ Want it portable (a USB stick, for example)? Put an empty file named <code>Loudm
 </details>
 
 <details>
+<summary><b>Does it start with Windows?</b></summary>
+<br>
+Yes. Loudmix starts hidden in the tray when you sign in, so your sounds and mic effects are ready right away. Click the tray icon to open it.
+
+Don't want that? Turn off <b>Settings → Start with Windows (hidden in the tray)</b>.
+</details>
+
+<details>
 <summary><b>How do updates work?</b></summary>
 <br>
 Loudmix checks for a new version a few seconds after it starts and shows an <b>Update now</b> banner. One click downloads it, and <b>Restart now</b> switches to the new version. Your settings, apps and sounds are kept.
