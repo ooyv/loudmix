@@ -4,6 +4,7 @@
 #include "ui.h"
 #include "widgets.h"
 #include "updater.h"
+#include "install.h"
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dwmapi.h>
@@ -240,6 +241,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ================================================================== entry point
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
+#ifndef LOUDMIX_UI_PREVIEW
+    if (InstallIfNeeded()) return 0;  // moved into its own folder; that copy takes over
+#endif
 #ifdef LOUDMIX_UI_PREVIEW
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.UiPreview");
     if (false) {

@@ -26,7 +26,7 @@
     </td>
     <td align="center" valign="top" width="33%">
       <h3>② Run it</h3>
-      Double-click it. The first time, Loudmix shows you how to get the free <b>VB-CABLE</b> virtual mic from VB-Audio's website. Install it once, then restart your PC.
+      Double-click it. Loudmix moves into its own folder and puts a shortcut on your Desktop. The first time, it also shows you how to get the free <b>VB-CABLE</b> virtual mic from VB-Audio's website. Install it once, then restart your PC.
     </td>
     <td align="center" valign="top" width="33%">
       <h3>③ Pick it in Discord</h3>
@@ -152,9 +152,11 @@ Windows shows a "protected your PC" warning only because the exe isn't code-sign
 <details>
 <summary><b>Where are my settings saved?</b></summary>
 <br>
-In <code>Loudmix.ini</code>, next to the exe, if Loudmix can write to that folder. Otherwise in <code>%APPDATA%\Loudmix</code>.
+Everything stays together in one folder: <code>%LOCALAPPDATA%\Programs\Loudmix</code> (Loudmix.exe, <code>Loudmix.ini</code> and the log). Your Desktop only gets a <b>Loudmix</b> shortcut, plus one in the Start menu.
 
-Tip: give Loudmix its own folder, for example <code>Documents\Loudmix</code>, so the exe and its settings stay together.
+The first time you run the downloaded exe, Loudmix moves itself and your settings there. <b>Settings → Open Loudmix folder</b> opens it.
+
+Want it portable (a USB stick, for example)? Put an empty file named <code>Loudmix.portable</code> next to the exe and it stays where it is.
 </details>
 
 <details>
@@ -192,7 +194,7 @@ If Settings says it couldn't hide, another app is using CABLE Input. Close it, o
 <details>
 <summary><b>How do I remove it?</b></summary>
 <br>
-Delete the exe and <code>Loudmix.ini</code>.
+Delete the <b>Loudmix</b> shortcuts (Desktop and Start menu) and the folder <code>%LOCALAPPDATA%\Programs\Loudmix</code>.
 
 To remove VB-CABLE too, run its setup again and choose <b>Remove Driver</b>.
 </details>

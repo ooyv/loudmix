@@ -4,6 +4,7 @@
 #include "eqgraph.h"
 #include "presets.h"
 #include "updater.h"
+#include "install.h"
 #include "imgui_internal.h"
 #include <shellapi.h>
 #include <commdlg.h>
@@ -1414,7 +1415,7 @@ void DrawSettings() {
     SwitchRowA("Friends limiter (stops harsh clipping)", p.friendsLimiter);
     SwitchRow("Close button hides Loudmix to the tray", &U->closeToTray);
     SwitchRow("Start hidden in the tray", &U->startInTray);
-    if (GhostButton("Open settings folder")) ShellExecuteW(nullptr, L"open", AppDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (GhostButton("Open Loudmix folder")) ShellExecuteW(nullptr, L"open", AppDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     CardEnd();
 
     ImGui::Dummy(ImVec2(0, S(4)));
@@ -1514,7 +1515,10 @@ void UiInit(Engine* e, UiPrefs* ui, HWND hwnd, bool justUpdated) {
     U->seenWelcome = true;
     g_autoCheckAt = -1;
 #endif
-    if (justUpdated) Toast(std::string("Updated to Loudmix ") + APP_VERSION + ". Your settings were kept.");
+    if (justUpdated && g_justMoved)
+        Toast(std::string("Updated to Loudmix ") + APP_VERSION + ". It now lives in its own folder: start it from the Desktop shortcut.");
+    else if (justUpdated) Toast(std::string("Updated to Loudmix ") + APP_VERSION + ". Your settings were kept.");
+    else if (g_justMoved) Toast("Loudmix now lives in its own folder. Start it from the Desktop shortcut.");
 }
 
 bool UiBusy() { return g_capture >= 0; }
