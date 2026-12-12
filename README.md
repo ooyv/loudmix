@@ -64,7 +64,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       Pick any browser (Chrome, Edge, Firefox, Opera, Brave…), Spotify, a game or anything else, and your friends hear it with you.
       <ul>
         <li><b>Friends</b> slider: how loud they hear it</li>
-        <li><b>You</b> slider: how loud you hear it</li>
+        <li><b>You</b> slider: how loud you hear it. Friends always hear the same level, even with You at 0</li>
         <li><b>Own window</b> for browsers: only one separate window goes to your mic, your other tabs stay private</li>
       </ul>
     </td>

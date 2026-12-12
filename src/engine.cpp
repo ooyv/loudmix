@@ -277,8 +277,9 @@ bool Engine::Start() {
     quit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     running_ = true;
     houseThread_ = CreateThread(nullptr, 0, HouseThreadProc, this, 0, nullptr);
+    volThread_ = CreateThread(nullptr, 0, VolThreadProc, this, 0, nullptr);
     audioThread_ = CreateThread(nullptr, 0, AudioThreadProc, this, 0, nullptr);
-    return audioThread_ && houseThread_;
+    return audioThread_ && houseThread_ && volThread_;
 }
 
 void Engine::Stop() {
@@ -286,11 +287,12 @@ void Engine::Stop() {
     running_ = false;
     SetEvent(quit_);
     SetEvent(wake_);
-    HANDLE th[2] = {audioThread_, houseThread_};
-    WaitForMultipleObjects(2, th, TRUE, 5000);
+    HANDLE th[3] = {audioThread_, houseThread_, volThread_};
+    WaitForMultipleObjects(3, th, TRUE, 5000);
     CloseHandle(audioThread_);
     CloseHandle(houseThread_);
-    audioThread_ = houseThread_ = nullptr;
+    CloseHandle(volThread_);
+    audioThread_ = houseThread_ = volThread_ = nullptr;
     LockX l(lock);
     mic_.reset(); friends_.reset(); monitor_.reset();
     for (auto& a : apps) a->st.reset();
@@ -518,6 +520,208 @@ void Engine::OpenDevices() {
     }
 }
 
+// ================================================================== volume thread
+// The "You" fader is the app's own Windows volume. Windows applies it before process loopback, so
+// what Loudmix captures is the app's sound times v (measured: exactly v, a step 23-34 ms after the
+// change). The friends copy is boosted by 1/v. Rules that keep it from ever being too loud:
+//  - "0%" is a floor of 0.001% (-100 dB): you can't hear it, but friends still get a clean copy.
+//  - Volume up: the boost drops BEFORE Windows is told, so louder audio never meets the old boost.
+//  - Volume down: the bigger boost starts only kBoostWait (60 ms) after the change; it lands within ~35 ms.
+//  - Changes made elsewhere (Windows mixer) are seen within ~10 ms, well before they reach the capture.
+static constexpr float kVolFloor = 1e-5f;
+static constexpr double kBoostWait = 60 * 1e4;  // 60 ms in 100 ns units (measured landing: 23-34 ms)
+static const GUID kLoudmixVolCtx = {0x6c0d1b7e, 0x4f2a, 0x4a51, {0x9b, 0x3e, 0x1d, 0x77, 0x2a, 0x40, 0x5c, 0x11}};
+
+static double Now100ns() {
+    static double f = 0;
+    LARGE_INTEGER c;
+    if (!f) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = (double)q.QuadPart; }
+    QueryPerformanceCounter(&c);
+    return c.QuadPart * 1e7 / f;  // same clock and units as the capture timestamps
+}
+
+DWORD WINAPI Engine::VolThreadProc(LPVOID self) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ((Engine*)self)->VolLoop();
+    CoUninitialize();
+    return 0;
+}
+
+void Engine::PushVolEvent(AppSource* a, float boost) {
+    LockX l(lock);
+    if (a->volEv.size() >= 64) {  // merge the two oldest: smaller boost, later end = still safe
+        a->volEv[1].boost = std::min(a->volEv[0].boost, a->volEv[1].boost);
+        a->volEv.erase(a->volEv.begin());
+    }
+    a->volEv.push_back({Now100ns() + kBoostWait, boost});  // the safety net is released when it settles
+}
+
+// Windows tells us when any app opens a new audio session (it starts at its own volume, often 100%):
+// the volume thread then evens it out right away, usually before it plays anything.
+namespace {
+struct NewSessionWatch final : public IAudioSessionNotification {
+    std::atomic<ULONG> ref{1};
+    HANDLE wake;
+    explicit NewSessionWatch(HANDLE w) : wake(w) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, void** p) override {
+        if (r == IID_IUnknown || r == __uuidof(IAudioSessionNotification)) { *p = this; AddRef(); return S_OK; }
+        *p = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref; if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE OnSessionCreated(IAudioSessionControl*) override { SetEvent(wake); return S_OK; }
+};
+}
+
+void Engine::VolLoop() {
+    IMMDeviceEnumerator* en = nullptr;
+    CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    if (!en) { Log("volume: no device enumerator"); return; }
+    HANDLE newSession = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    NewSessionWatch* watch = new NewSessionWatch(newSession);
+    std::vector<IAudioSessionManager2*> watched;
+    DWORD watchedAt = 0;
+    auto unwatch = [&] {
+        for (auto* m : watched) { m->UnregisterSessionNotification(watch); m->Release(); }
+        watched.clear();
+    };
+    auto rewatch = [&] {  // every render device; again now and then for devices plugged in later
+        unwatch();
+        IMMDeviceCollection* col = nullptr;
+        if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col))) return;
+        UINT n = 0;
+        col->GetCount(&n);
+        for (UINT i = 0; i < n; i++) {
+            IMMDevice* d = nullptr;
+            if (FAILED(col->Item(i, &d))) continue;
+            IAudioSessionManager2* m = nullptr;
+            if (SUCCEEDED(d->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&m))) {
+                IAudioSessionEnumerator* se = nullptr;
+                if (SUCCEEDED(m->GetSessionEnumerator(&se))) se->Release();  // Windows only sends news after this
+                if (SUCCEEDED(m->RegisterSessionNotification(watch))) watched.push_back(m);
+                else m->Release();
+            }
+            d->Release();
+        }
+        col->Release();
+        watchedAt = GetTickCount();
+    };
+    rewatch();
+    // 10 ms ticks without raising the whole system's timer resolution
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+    if (!timer) timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+#ifdef LOUDMIX_TEST_INSTANCE
+    // test copies only: LOUDMIX_TEST_ME_SCRIPT="ms=volume;ms=volume;..." moves the first app's "You" fader
+    std::vector<std::pair<double, float>> script;
+    if (const char* sc = getenv("LOUDMIX_TEST_ME_SCRIPT"))
+        for (const char* p = sc; *p;) {
+            double ms = atof(p); const char* eq = strchr(p, '='); if (!eq) break;
+            script.push_back({ms, (float)atof(eq + 1)});
+            const char* semi = strchr(eq, ';'); if (!semi) break; p = semi + 1;
+        }
+    size_t scriptAt = 0;
+    double scriptT0 = 0;
+#endif
+    while (running_) {
+        std::vector<std::shared_ptr<AppSource>> list;
+        { LockS l(lock); list = apps; }
+#ifdef LOUDMIX_TEST_INSTANCE
+        if (!list.empty() && list[0]->state == 1 && scriptAt < script.size()) {
+            if (!scriptT0) scriptT0 = Now100ns();
+            while (scriptAt < script.size() && Now100ns() - scriptT0 >= script[scriptAt].first * 1e4) {
+                list[0]->me = script[scriptAt++].second;
+                list[0]->meDirty = true;
+            }
+        }
+#endif
+        for (auto& a : list) VolTick(a.get(), en);
+        if (GetTickCount() - watchedAt > 10000) rewatch();
+        LARGE_INTEGER due;
+        due.QuadPart = -100000;
+        HANDLE hs[3] = {quit_, newSession, timer};
+        DWORD w;
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) w = WaitForMultipleObjects(3, hs, FALSE, 50);
+        else w = WaitForMultipleObjects(2, hs, FALSE, 10);
+        if (w == WAIT_OBJECT_0 + 1)  // a new audio session somewhere: look at every app's sessions now
+            for (auto& a : list) a->volsAt = GetTickCount() - 100000;
+    }
+    unwatch();
+    watch->Release();
+    CloseHandle(newSession);
+    if (timer) CloseHandle(timer);
+    LockS l(lock);
+    for (auto& a : apps) { for (auto* v : a->vols) v->Release(); a->vols.clear(); }
+    en->Release();
+}
+
+void Engine::VolTick(AppSource* a, IMMDeviceEnumerator* en) {
+    DWORD pid;
+    { LockS l(lock); pid = a->pid; }
+    if (a->removed || !pid) {
+        for (auto* v : a->vols) v->Release();
+        a->vols.clear();
+        a->volsPid = 0;
+        a->lastV = -1;
+        return;
+    }
+    DWORD now = GetTickCount();
+    if (a->volsPid != pid || now - a->volsAt >= 1000u) {  // new sessions also wake us at once (NewSessionWatch)
+        for (auto* v : a->vols) v->Release();
+        bool muted = false;
+        a->vols = GetAppVolumes(en, a->exe, pid, &muted);
+        a->volsPid = pid;
+        a->volsAt = now;
+        // process loopback adds up all of the app's sessions: keep them at one volume
+        // (a new session starts at its own volume; the capture guard covers it until this point)
+        bool fixed = false;
+        if (a->lastV > 0)
+            for (auto* sv : a->vols) {
+                float x = 1;
+                if (SUCCEEDED(sv->GetMasterVolume(&x)) && fabsf(x - a->lastV) > a->lastV * 1e-3f + 1e-7f) {
+                    sv->SetMasterVolume(a->lastV, &kLoudmixVolCtx);
+                    fixed = true;
+                }
+            }
+        if (fixed) Log("app %s: evened out its audio sessions", ToUtf8(a->exe).c_str());
+        else if (a->guardOn && a->lastV > 0) Log("app %s: sessions match, releasing the boost guard", ToUtf8(a->exe).c_str());
+        if ((fixed || a->guardOn) && a->lastV > 0) {
+            a->guardOn = false;
+            PushVolEvent(a, 1.0f / a->lastV);  // releases the guard once the fix has surely reached the capture
+        }
+    }
+    if (a->vols.empty()) { a->winMuted = false; return; }  // no audio session yet: keep meDirty for later
+    double t = Now100ns();
+    if (t - a->lastMutePoll >= 1000000) {
+        BOOL m = FALSE;
+        if (SUCCEEDED(a->vols[0]->GetMute(&m))) a->winMuted = m != FALSE;
+        a->lastMutePoll = t;
+    }
+    // outside changes are read every tick (~10 ms): they reach the capture 23+ ms after they're made
+    float vNow = a->lastV;
+    if (!a->meDirty && t - a->lastPoll >= 80000) {
+        a->lastPoll = t;
+        if (FAILED(a->vols[0]->GetMasterVolume(&vNow))) return;
+    }
+    if (a->meDirty && t - a->lastOwnSet > 150000) {  // our fader (at most every 15 ms while dragging)
+        a->meDirty = false;
+        float v = std::max(a->me.load(), kVolFloor);
+        PushVolEvent(a, 1.0f / v);  // first: louder audio can never arrive before the boost has dropped
+        for (auto* sv : a->vols) sv->SetMasterVolume(v, &kLoudmixVolCtx);
+        a->lastV = v;
+        a->sessVol = v;
+        a->lastOwnSet = t;
+    } else if (!a->meDirty && a->lastV > 0 && fabsf(vNow - a->lastV) > a->lastV * 1e-3f + 1e-7f) {
+        // changed outside Loudmix (Windows volume mixer): 0 there becomes the floor here
+        float v = std::max(vNow, kVolFloor);
+        PushVolEvent(a, 1.0f / v);
+        for (auto* sv : a->vols) sv->SetMasterVolume(v, &kLoudmixVolCtx);
+        a->lastV = v;
+        a->sessVol = v;
+        a->me = v <= kVolFloor * 1.5f ? 0.0f : v;
+    }
+}
+
 void Engine::UpdateApps(bool full) {
     std::vector<std::shared_ptr<AppSource>> list;
     { LockS l(lock); list = apps; }
@@ -537,8 +741,6 @@ void Engine::UpdateApps(bool full) {
             a->proc = nullptr;
             a->pid = 0;
             a->state = 0;
-            for (auto* v : a->vols) v->Release();
-            a->vols.clear();
         }
         // attach when the app is running
         if (!a->pid && full) {
@@ -553,32 +755,12 @@ void Engine::UpdateApps(bool full) {
                 a->pid = pid;
                 a->proc = proc;
                 a->ring.Reset();
+                a->volEv.clear();
+                a->boostBase = a->boostNow = a->guard = 1;  // 1 = the smallest boost there is: always safe
+                a->outPk = 0;
                 a->meDirty = true;
                 Log("app %s: attached pid %lu (%s)", ToUtf8(a->exe).c_str(), pid, a->state == 1 ? "ok" : "failed");
             }
-        }
-        if (!a->pid) continue;
-        // Windows per-app volume = the "You" fader. Capture is post-volume, so the
-        // friends path is compensated by 1/v in the mixer (see RenderFriends). Measured: a session
-        // volume v set from another process scales the process-loopback capture by exactly v.
-        if (full || a->vols.empty()) {
-            for (auto* v : a->vols) v->Release();
-            bool muted = false;
-            a->vols = GetAppVolumes(houseEnum_, a->exe, a->pid, &muted);
-        }
-        if (a->vols.empty()) { a->sessVol = 1.0f; a->winMuted = false; continue; }
-        if (a->meDirty.exchange(false)) {
-            float v = std::max(a->me.load(), 0.01f);
-            for (auto* sv : a->vols) sv->SetMasterVolume(v, nullptr);
-            a->sessVol = v;
-        } else {
-            float v = 1.0f;
-            BOOL m = FALSE;
-            if (SUCCEEDED(a->vols[0]->GetMasterVolume(&v))) {
-                a->sessVol = v;
-                if (fabsf(v - a->me.load()) > 0.011f) a->me = v;  // changed in the Windows mixer
-            }
-            if (SUCCEEDED(a->vols[0]->GetMute(&m))) a->winMuted = m != FALSE;
         }
     }
 }
@@ -839,9 +1021,45 @@ void Engine::CaptureApps() {
             BYTE* d = nullptr;
             UINT32 fr = 0;
             DWORD fl = 0;
-            if (FAILED(s->cap->GetBuffer(&d, &fr, &fl, nullptr, nullptr))) { s->dead = true; break; }
-            if (fl & AUDCLNT_BUFFERFLAGS_SILENT) a->ring.PushSilence((int)fr);
-            else a->ring.Push((const float*)d, (int)fr);
+            UINT64 qpc = 0;
+            if (FAILED(s->cap->GetBuffer(&d, &fr, &fl, nullptr, &qpc))) { s->dead = true; break; }
+            const double T = qpc ? (double)qpc : Now100ns();  // when this audio was captured
+            // events whose wait is over are settled; the rest may or may not be in this audio yet,
+            // so take the smallest boost among them (too quiet for a moment, never too loud)
+            size_t k = 0;
+            while (k < a->volEv.size() && a->volEv[k].tEnd <= T) { a->boostBase = a->volEv[k++].boost; a->guard = 1; }
+            if (k) a->volEv.erase(a->volEv.begin(), a->volEv.begin() + k);
+            float target = a->boostBase;
+            for (auto& ev : a->volEv) target = std::min(target, ev.boost);
+            if (fl & AUDCLNT_BUFFERFLAGS_SILENT) {
+                a->boostNow = target * a->guard;
+                a->ring.PushSilence((int)fr);
+            } else {
+                const float* src = (const float*)d;
+                if (capTmp_.size() < 2 * (size_t)fr) capTmp_.resize(2 * (size_t)fr);
+                float* o = capTmp_.data();
+                float pk = PeakOf(src, (int)fr);
+                // safety net: boosted audio far over full scale means the boost doesn't match (e.g. a new
+                // audio session at another volume): hold this app at its recent level until that is fixed
+                if (pk * target * a->guard > 2.0f) {
+                    float g = std::clamp(a->outPk, 0.05f, 0.5f) / (pk * target);
+                    if (g < a->guard * 0.9f) Log("app %s: boost guard %.1f dB", ToUtf8(a->exe).c_str(), 20 * log10f(g));
+                    a->guard = g;
+                    a->guardOn = true;
+                }
+                float goal = target * a->guard;
+                if (goal < a->boostNow && pk * a->boostNow > 2.0f) a->boostNow = goal;  // no ramp through a spike
+                int rampN = goal == a->boostNow ? 0 : std::min<int>((int)fr, 240);  // 5 ms glide, in dB
+                double l0 = log(a->boostNow), l1 = log(goal);
+                for (UINT32 i = 0; i < fr; i++) {
+                    float g = (int)i < rampN ? (float)exp(l0 + (l1 - l0) * (i + 1) / rampN) : goal;
+                    o[2 * i] = src[2 * i] * g;
+                    o[2 * i + 1] = src[2 * i + 1] * g;
+                }
+                a->boostNow = goal;
+                a->outPk = std::max(pk * goal, a->outPk * 0.98f);  // recent level (for the safety net)
+                a->ring.Push(o, (int)fr);
+            }
             s->cap->ReleaseBuffer(fr);
         }
     }
@@ -885,10 +1103,7 @@ void Engine::RenderFriends() {
         if (a->removed) continue;
         if (!a->st || a->st->dead) { a->gainSm = 0; continue; }
         a->ring.Read(tmp, n);
-        float sv = std::max(a->sessVol.load(), 0.01f);
-        float comp = std::min(1.0f / sv, 100.0f);  // undo the app's Windows volume (capture is post-volume, linear)
-        a->compSm += (comp - a->compSm) * 0.35f;
-        float t = a->mute ? 0.0f : FaderGain(a->friends) * a->compSm * duck_ * erApps;
+        float t = a->mute ? 0.0f : FaderGain(a->friends) * duck_ * erApps;  // already boosted at capture
         float pk = PeakOf(tmp, n) * t;
         if (pk > a->level) a->level = pk;
         MixRamp(mix, tmp, n, a->gainSm, t);

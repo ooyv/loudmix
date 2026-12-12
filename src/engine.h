@@ -42,7 +42,7 @@ struct AppSource {
     std::atomic<float> me{1.0f};       // = the app's Windows volume 0..1
     std::atomic<bool>  mute{false};    // mute for friends
     std::atomic<bool>  meDirty{true};  // UI moved "me" -> push to Windows
-    std::atomic<float> sessVol{1.0f};  // measured Windows volume (for compensation)
+    std::atomic<float> sessVol{1.0f};  // the app's Windows volume, as Loudmix last set or saw it
     std::atomic<bool>  winMuted{false};
     std::atomic<int>   state{0};       // 0 not running, 1 live, 2 error
     std::atomic<float> level{0};
@@ -52,8 +52,19 @@ struct AppSource {
     HANDLE proc = nullptr;
     std::unique_ptr<Stream> st;
     Ring ring;
-    float gainSm = 0, compSm = 1;
-    std::vector<ISimpleAudioVolume*> vols;  // housekeeping thread only
+    float gainSm = 0;
+    // Friends boost: undoes the app's Windows volume ("You"), applied when the audio is captured.
+    // The volume thread queues one event per volume change; the audio thread applies them by the
+    // capture timestamps so the boost is never too big (see Engine::CaptureApps).
+    struct VolEvent { double tEnd; float boost; };  // tEnd: from then on the new volume has surely reached the capture
+    std::vector<VolEvent> volEv;
+    float boostBase = 1, boostNow = 1, guard = 1, outPk = 0;
+    std::atomic<bool> guardOn{false};  // safety net engaged (capture sets it; the volume thread releases it)
+    // volume thread only
+    std::vector<ISimpleAudioVolume*> vols;
+    DWORD volsPid = 0, volsAt = 0;
+    float lastV = -1;
+    double lastOwnSet = 0, lastPoll = 0, lastMutePoll = 0;
     ~AppSource();
 };
 
@@ -147,7 +158,7 @@ public:
 private:
     struct Voice { std::shared_ptr<Clip> clip; size_t pf = 0, pm = 0; bool doneF = false, doneM = false; };
 
-    HANDLE audioThread_ = nullptr, houseThread_ = nullptr, wake_ = nullptr, quit_ = nullptr;
+    HANDLE audioThread_ = nullptr, houseThread_ = nullptr, volThread_ = nullptr, wake_ = nullptr, quit_ = nullptr;
     std::atomic<bool> running_{false};
     std::atomic<bool> reopenMic_{true}, reopenFriends_{true}, reopenMonitor_{true};
     std::atomic<bool> rescanNow_{true};
@@ -190,8 +201,13 @@ private:
 
     static DWORD WINAPI AudioThreadProc(LPVOID self);
     static DWORD WINAPI HouseThreadProc(LPVOID self);
+    static DWORD WINAPI VolThreadProc(LPVOID self);
     void AudioLoop();
     void HouseLoop();
+    void VolLoop();
+    void VolTick(AppSource* a, IMMDeviceEnumerator* en);
+    void PushVolEvent(AppSource* a, float boost);
+    std::vector<float> capTmp_;
     void PollHotkeys();
     void CaptureMic();
     void CaptureApps();
