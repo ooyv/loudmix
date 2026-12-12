@@ -559,7 +559,8 @@ void Engine::UpdateApps(bool full) {
         }
         if (!a->pid) continue;
         // Windows per-app volume = the "You" fader. Capture is post-volume, so the
-        // friends path is compensated by 1/v^2 in the mixer (see RenderFriends).
+        // friends path is compensated by 1/v in the mixer (see RenderFriends). Measured: a session
+        // volume v set from another process scales the process-loopback capture by exactly v.
         if (full || a->vols.empty()) {
             for (auto* v : a->vols) v->Release();
             bool muted = false;
@@ -885,7 +886,7 @@ void Engine::RenderFriends() {
         if (!a->st || a->st->dead) { a->gainSm = 0; continue; }
         a->ring.Read(tmp, n);
         float sv = std::max(a->sessVol.load(), 0.01f);
-        float comp = std::min(1.0f / (sv * sv), 10000.0f);
+        float comp = std::min(1.0f / sv, 100.0f);  // undo the app's Windows volume (capture is post-volume, linear)
         a->compSm += (comp - a->compSm) * 0.35f;
         float t = a->mute ? 0.0f : FaderGain(a->friends) * a->compSm * duck_ * erApps;
         float pk = PeakOf(tmp, n) * t;
