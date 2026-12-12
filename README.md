@@ -65,6 +65,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       <ul>
         <li><b>Friends</b> slider: how loud they hear it</li>
         <li><b>You</b> slider: how loud you hear it</li>
+        <li><b>Own window</b> for browsers: only one separate window goes to your mic, your other tabs stay private</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -170,6 +171,22 @@ Coming from 1.0? Replace the exe by hand once. 1.0 had no updater.
 Anything that lets you pick a microphone: Discord, in-game voice chat, TeamSpeak, Zoom, OBS and more.
 
 Per-app capture needs Windows 11 or an up-to-date Windows 10.
+</details>
+
+<details>
+<summary><b>Can I send just one browser window?</b></summary>
+<br>
+Yes. In <b>Add app</b>, click <b>Own window</b> next to your browser. Loudmix opens a separate window of that browser, and only what plays there goes to your mic. Your normal windows and tabs stay private.
+
+The window has its own profile, so sign in there once if a site needs it. Windows can't split a browser's sound between windows it already has open, which is why Loudmix opens its own window.
+</details>
+
+<details>
+<summary><b>My recordings have my voice twice</b></summary>
+<br>
+Recorders that capture "all apps" (OBS, Medal, Retake…) used to record Loudmix's output on top of the virtual mic. Since 1.3.0, Loudmix hides itself from them (<b>Settings → Virtual mic → Hide Loudmix from screen recorders</b>, on by default).
+
+If Settings says it couldn't hide, another app is using CABLE Input. Close it, or exclude Loudmix.exe in your recorder.
 </details>
 
 <details>

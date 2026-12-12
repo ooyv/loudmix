@@ -35,7 +35,7 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
       << "\ndistortion=" << p.distortion << "\nearrapePowerDb=" << p.earrapePowerDb << "\nearrapeApps=" << p.earrapeApps
       << "\ngateOn=" << p.gateOn << "\ngateDb=" << p.gateDb << "\nduckOn=" << p.duckOn << "\nduckDb=" << p.duckDb
       << "\nsbFriends=" << p.sbFriends << "\nsbMe=" << p.sbMe << "\nfriendsMaster=" << p.friendsMaster
-      << "\nmeMaster=" << p.meMaster << "\nfriendsLimiter=" << p.friendsLimiter << "\nprotectEars=" << p.protectEars
+      << "\nmeMaster=" << p.meMaster << "\nfriendsLimiter=" << p.friendsLimiter << "\nprotectEars=" << p.protectEars << "\nhideFromRecorders=" << p.hideFromRecorders
       << "\ncloseToTray=" << ui.closeToTray << "\nstartInTray=" << ui.startInTray << "\nwinW=" << ui.winW
       << "\nwinH=" << ui.winH << "\nseenWelcome=" << ui.seenWelcome << "\n";
     for (int i = 0; i < HK_COUNT; i++) o << "hk" << i << "=" << e.hk[i].load() << "\n";
@@ -53,7 +53,7 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
     LockS l(e.lock);
     for (auto& a : e.apps) {
         if (a->removed) continue;
-        o << "app=" << ToUtf8(a->exe) << "|" << ToUtf8(a->display) << "|" << a->friends << "|" << a->me << "|" << a->mute << "\n";
+        o << "app=" << ToUtf8(a->exe) << "|" << ToUtf8(a->display) << "|" << a->friends << "|" << a->me << "|" << a->mute << "|" << a->dedicated << "\n";
     }
     for (auto& c : e.clips) o << "clip=" << ToUtf8(c->path) << "|" << c->vol << "|" << c->hotkey << "\n";
     return o.str();
@@ -94,6 +94,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "meMaster") p.meMaster = F(v, 1);
         else if (k == "friendsLimiter") p.friendsLimiter = I(v, 1) != 0;
         else if (k == "protectEars") p.protectEars = I(v, 1) != 0;
+        else if (k == "hideFromRecorders") p.hideFromRecorders = I(v, 1) != 0;
         else if (k == "closeToTray") ui.closeToTray = I(v, 1) != 0;
         else if (k == "startInTray") ui.startInTray = I(v, 0) != 0;
         else if (k == "winW") ui.winW = I(v, 0);
@@ -136,7 +137,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         } else if (k == "app") {
             auto f = Split(v, '|');
             if (f.size() >= 5 && !f[0].empty()) {
-                auto a = e.AddApp(FromUtf8(f[0]), FromUtf8(f[1]));
+                auto a = e.AddApp(FromUtf8(f[0]), FromUtf8(f[1]), f.size() >= 6 && I(f[5], 0) != 0);
                 a->friends = F(f[2], 1);
                 a->me = Clamp(F(f[3], 1), 0, 1);
                 a->mute = I(f[4], 0) != 0;

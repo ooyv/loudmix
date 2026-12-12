@@ -9,6 +9,7 @@
 #include "rnnoise.h"
 
 static const GUID kSubFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+static const GUID kSubPcm   = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 static const PROPERTYKEY kFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 static const GUID kIID_IAgileObject = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 
@@ -91,6 +92,71 @@ static std::unique_ptr<Stream> OpenEndpoint(IMMDeviceEnumerator* en, const std::
     dev->Release();
     if (FAILED(hr)) { Log("%s: Activate 0x%08lx", what, hr); return nullptr; }
     return InitClient(c, flow == eCapture, false, dur, what);
+}
+
+// Exclusive mode skips the Windows mixer, so recorders that capture "all apps"
+// (process loopback) can't record Loudmix's output a second time: they already
+// get it through the virtual mic. Timer-driven, so GetCurrentPadding works as in shared mode.
+enum { EX_F32 = 1, EX_I32, EX_I24IN32, EX_I24, EX_I16 };
+static std::unique_ptr<Stream> OpenExclusiveRender(IMMDeviceEnumerator* en, const std::wstring& id, std::wstring* name, const char* what) {
+    IMMDevice* dev = nullptr;
+    if (FAILED(en->GetDevice(id.c_str(), &dev)) || !dev) return nullptr;
+    *name = DeviceName(dev);
+    auto activate = [&]() { IAudioClient* c = nullptr; dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&c); return c; };
+    static const struct { int fmt, bits, valid; } kTry[] = {
+        {EX_F32, 32, 32}, {EX_I32, 32, 32}, {EX_I24IN32, 32, 24}, {EX_I24, 24, 24}, {EX_I16, 16, 16}};
+    std::unique_ptr<Stream> out;
+    IAudioClient* c = activate();
+    for (auto& t : kTry) {
+        if (!c) break;
+        WAVEFORMATEXTENSIBLE wf = EngineFormat();
+        wf.Format.wBitsPerSample = (WORD)t.bits;
+        wf.Format.nBlockAlign = (WORD)(2 * t.bits / 8);
+        wf.Format.nAvgBytesPerSec = kRate * wf.Format.nBlockAlign;
+        wf.Samples.wValidBitsPerSample = (WORD)t.valid;
+        if (t.fmt != EX_F32) wf.SubFormat = kSubPcm;
+        if (c->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, (WAVEFORMATEX*)&wf, nullptr) != S_OK) continue;
+        REFERENCE_TIME dur = 300000;
+        HRESULT hr = c->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, dur, (WAVEFORMATEX*)&wf, nullptr);
+        if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+            UINT32 f = 0;
+            c->GetBufferSize(&f);
+            c->Release();
+            c = activate();
+            dur = (REFERENCE_TIME)(1e7 * f / kRate + 0.5);
+            hr = c ? c->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, dur, (WAVEFORMATEX*)&wf, nullptr) : E_FAIL;
+        }
+        if (FAILED(hr)) { Log("%s: exclusive %d-bit failed 0x%08lx", what, t.valid, hr); break; }
+        auto s = std::make_unique<Stream>();
+        s->client = c;
+        c = nullptr;
+        s->exFmt = t.fmt;
+        s->exBytes = t.bits / 8;
+        s->client->GetBufferSize(&s->bufFrames);
+        if (FAILED(s->client->GetService(__uuidof(IAudioRenderClient), (void**)&s->ren))) break;
+        BYTE* d;
+        if (SUCCEEDED(s->ren->GetBuffer(s->bufFrames, &d))) s->ren->ReleaseBuffer(s->bufFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+        if (FAILED(s->client->Start())) break;
+        Log("%s: open exclusive (%d-bit%s), buffer %u frames", what, t.valid, t.fmt == EX_F32 ? " float" : "", s->bufFrames);
+        out = std::move(s);
+        break;
+    }
+    if (c) c->Release();
+    dev->Release();
+    return out;
+}
+
+// Engine float stereo -> the exclusive device format.
+static void WriteExclusive(const Stream* s, BYTE* d, const float* mix, int n) {
+    if (s->exFmt == EX_F32) { memcpy(d, mix, sizeof(float) * 2 * n); return; }
+    for (int i = 0; i < 2 * n; i++) {
+        float x = std::max(-1.0f, std::min(1.0f, mix[i]));
+        switch (s->exFmt) {
+            case EX_I32: case EX_I24IN32: ((int32_t*)d)[i] = (int32_t)lrintf(x * 2147483392.0f); break;
+            case EX_I24: { int32_t v = (int32_t)lrintf(x * 8388607.0f); BYTE* p = d + 3 * i; p[0] = (BYTE)v; p[1] = (BYTE)(v >> 8); p[2] = (BYTE)(v >> 16); break; }
+            default: ((int16_t*)d)[i] = (int16_t)lrintf(x * 32767.0f); break;
+        }
+    }
 }
 
 static std::wstring FindCableRender(IMMDeviceEnumerator* en, std::wstring* name) {
@@ -252,12 +318,14 @@ void Engine::RequestReopen(bool mic, bool fr, bool mon) {
     if (mon) reopenMonitor_ = true;
 }
 
-std::shared_ptr<AppSource> Engine::AddApp(const std::wstring& exe, const std::wstring& display) {
+std::shared_ptr<AppSource> Engine::AddApp(const std::wstring& exe, const std::wstring& display, bool dedicated) {
     std::wstring lower = ToLowerW(exe);
+    dedicated = dedicated && IsBrowserExe(lower);
     LockX l(lock);
-    for (auto& a : apps) if (!a->removed && a->exe == lower) return a;
+    for (auto& a : apps) if (!a->removed && a->exe == lower && a->dedicated == dedicated) return a;
     auto a = std::make_shared<AppSource>();
     a->exe = lower;
+    a->dedicated = dedicated;
     a->display = display.empty() ? lower : display;
     a->ring.Init(32768, 1440);
     apps.push_back(a);
@@ -422,7 +490,14 @@ void Engine::OpenDevices() {
         cableInstalled = !cable.empty();
         std::unique_ptr<Stream> s;
         if (id.empty()) id = cable;
-        if (!id.empty()) s = OpenEndpoint(houseEnum_, id, eRender, 200000, &name, "friends");
+        bool hidden = false;
+        if (!id.empty() && p.hideFromRecorders) {
+            s = OpenExclusiveRender(houseEnum_, id, &name, "friends");
+            hidden = s != nullptr;
+            if (!hidden) Log("friends: exclusive mode unavailable, using shared mode (recorders may capture Loudmix twice)");
+        }
+        if (!id.empty() && !s) s = OpenEndpoint(houseEnum_, id, eRender, 200000, &name, "friends");
+        friendsHidden = hidden;
         LockX l(lock);
         Bury(friends_);
         friends_ = std::move(s);
@@ -467,7 +542,7 @@ void Engine::UpdateApps(bool full) {
         }
         // attach when the app is running
         if (!a->pid && full) {
-            DWORD pid = FindRootPid(a->exe);
+            DWORD pid = FindRootPid(a->exe, a->dedicated);
             if (pid) {
                 std::unique_ptr<Stream> s;
                 if (IAudioClient* c = ActivateProcessLoopback(pid)) s = InitClient(c, true, true, 500000, "app capture");
@@ -832,7 +907,8 @@ void Engine::RenderFriends() {
 
     BYTE* d = nullptr;
     if (FAILED(s->ren->GetBuffer((UINT32)n, &d))) { s->dead = true; return; }
-    memcpy(d, mix, sizeof(float) * 2 * n);
+    if (s->exFmt) WriteExclusive(s, d, mix, n);
+    else memcpy(d, mix, sizeof(float) * 2 * n);
     s->ren->ReleaseBuffer((UINT32)n, 0);
 }
 

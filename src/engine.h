@@ -28,6 +28,8 @@ struct Stream {
     HANDLE ev = nullptr;
     UINT32 bufFrames = 0;
     bool dead = false;
+    // exclusive-mode render: sample format the device takes (0 = shared, engine float stereo)
+    int exFmt = 0, exCh = 2, exBytes = 4;
     ~Stream();
 };
 
@@ -35,6 +37,7 @@ struct Stream {
 struct AppSource {
     std::wstring exe;      // lowercase exe name, e.g. "brave.exe"
     std::wstring display;  // "Brave Browser"
+    bool dedicated = false;  // browsers: only Loudmix's own window (separate profile), not the whole browser
     std::atomic<float> friends{1.0f};  // fader 0..2
     std::atomic<float> me{1.0f};       // = the app's Windows volume 0..1
     std::atomic<bool>  mute{false};    // mute for friends
@@ -83,6 +86,7 @@ struct Params {
     std::atomic<float> sbFriends{1.0f}, sbMe{1.0f};
     std::atomic<float> friendsMaster{1.0f}, meMaster{1.0f};
     std::atomic<bool>  friendsLimiter{true}, protectEars{true};
+    std::atomic<bool>  hideFromRecorders{true};  // open the virtual cable in exclusive mode
     // Mic Studio
     std::atomic<bool>  eqOn{true};
     EqBandParams       eq[kBands];
@@ -115,6 +119,7 @@ public:
     // status for the UI - guarded by lock
     std::wstring micName, friendsName, monitorName;
     std::atomic<bool> micOk{false}, friendsOk{false}, monitorOk{false}, cableInstalled{false};
+    std::atomic<bool> friendsHidden{false};  // friends stream is exclusive: screen recorders can't capture it twice
     std::atomic<int>  devicesVersion{0};  // bumps when Windows devices change
 
     Engine();
@@ -123,7 +128,7 @@ public:
     void Stop();
     void RequestReopen(bool mic, bool friends, bool monitor);
 
-    std::shared_ptr<AppSource> AddApp(const std::wstring& exe, const std::wstring& display);
+    std::shared_ptr<AppSource> AddApp(const std::wstring& exe, const std::wstring& display, bool dedicated = false);
     void RemoveApp(const std::shared_ptr<AppSource>& a);
     std::shared_ptr<Clip> AddClip(const std::wstring& path);
     void RemoveClip(const std::shared_ptr<Clip>& c);
@@ -203,7 +208,9 @@ private:
 // helpers implemented in apps.cpp
 struct AudioAppInfo { std::wstring exe, display; DWORD pid = 0; bool playing = false; };
 std::vector<AudioAppInfo> ListAudioApps(bool includeWindowApps);
-DWORD FindRootPid(const std::wstring& exeLower);
+DWORD FindRootPid(const std::wstring& exeLower, bool dedicated = false);
+bool IsBrowserExe(const std::wstring& exeLower);
+bool LaunchBrowserWindow(const std::wstring& exeLower);  // opens (or adds a window to) Loudmix's own browser window
 std::wstring ExeDisplayName(const std::wstring& fullPath, const std::wstring& exe);
 std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const std::wstring& exeLower, DWORD rootPid, bool* anyMuted);
 // decode.cpp
