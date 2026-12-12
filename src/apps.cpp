@@ -1,6 +1,8 @@
 // Loudmix - finding applications that play audio
 #include "engine.h"
 #include <tlhelp32.h>
+#include <shlobj.h>
+#include <shellapi.h>
 #include <unordered_map>
 
 namespace {
@@ -34,6 +36,26 @@ DWORD RootOf(DWORD pid, const ProcMap& m) {
         cur = par->first;
     }
     return cur;
+}
+
+// Loudmix's own browser window runs with its own profile under this folder, which shows in its command line.
+const wchar_t kWindowMarker[] = L"\\loudmix\\browserwindow\\";
+
+bool CmdLineHas(DWORD pid, const wchar_t* needleLower) {
+    typedef LONG(NTAPI * PFN_NtQIP)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    static PFN_NtQIP q = (PFN_NtQIP)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    if (!q) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    std::vector<BYTE> buf(8192);
+    ULONG len = 0;
+    LONG st = q(h, 60 /*ProcessCommandLineInformation*/, buf.data(), (ULONG)buf.size(), &len);
+    if (st < 0 && len > buf.size()) { buf.resize(len); st = q(h, 60, buf.data(), len, &len); }
+    CloseHandle(h);
+    if (st < 0) return false;
+    struct UStr { USHORT len, maxLen; PWSTR buf; }* us = (UStr*)buf.data();
+    if (!us->buf || !us->len) return false;
+    return ToLowerW(std::wstring(us->buf, us->len / 2)).find(needleLower) != std::wstring::npos;
 }
 
 std::wstring FullPathOf(DWORD pid) {
@@ -167,14 +189,94 @@ std::vector<AudioAppInfo> ListAudioApps(bool includeWindowApps) {
     return out;
 }
 
-DWORD FindRootPid(const std::wstring& exeLower) {
+bool IsBrowserExe(const std::wstring& exe) {
+    static const wchar_t* b[] = {L"brave.exe", L"chrome.exe", L"msedge.exe", L"opera.exe", L"vivaldi.exe", L"chromium.exe",
+                                 L"firefox.exe", L"librewolf.exe", L"waterfox.exe", L"floorp.exe", L"zen.exe"};
+    for (auto* x : b) if (exe == x) return true;
+    return false;
+}
+static bool IsFirefoxFamily(const std::wstring& exe) {
+    return exe == L"firefox.exe" || exe == L"librewolf.exe" || exe == L"waterfox.exe" || exe == L"floorp.exe" || exe == L"zen.exe";
+}
+
+// dedicated: for a browser, the root of Loudmix's own window (true) or of the user's normal browser (false).
+DWORD FindRootPid(const std::wstring& exeLower, bool dedicated) {
     ProcMap pm = SnapProcs();
+    const bool browser = IsBrowserExe(exeLower);
     for (auto& kv : pm) {
         if (kv.second.exe != exeLower) continue;
         auto par = pm.find(kv.second.ppid);
-        if (par == pm.end() || par->second.exe != exeLower) return kv.first;
+        if (par != pm.end() && par->second.exe == exeLower) continue;
+        if (browser && CmdLineHas(kv.first, kWindowMarker) != dedicated) continue;
+        return kv.first;
     }
     return 0;
+}
+
+static std::wstring BrowserPath(const std::wstring& exe) {
+    std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exe;
+    wchar_t buf[MAX_PATH * 2];
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        DWORD sz = sizeof(buf);
+        if (RegGetValueW(root, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS) {
+            std::wstring p = buf;
+            if (p.size() > 1 && p.front() == L'"') p = p.substr(1, p.find(L'"', 1) - 1);
+            if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
+        }
+    }
+    DWORD pid = FindRootPid(exe, false);  // not registered: use the running copy's path
+    return pid ? FullPathOf(pid) : std::wstring();
+}
+
+// Started as a child of Explorer, not of Loudmix: recorders that capture Loudmix's process
+// tree must not pick up this browser too.
+static bool StartDetached(const std::wstring& path, const std::wstring& args) {
+    std::wstring cmd = L"\"" + path + L"\" " + args;
+    STARTUPINFOEXW si = {};
+    si.StartupInfo.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    bool ok = false;
+    DWORD shellPid = 0;
+    if (HWND shell = GetShellWindow()) GetWindowThreadProcessId(shell, &shellPid);
+    HANDLE parent = shellPid ? OpenProcess(PROCESS_CREATE_PROCESS, FALSE, shellPid) : nullptr;
+    SIZE_T attrSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<BYTE> attr(attrSize);
+    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attr.data();
+    if (parent && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attrSize)) {
+        if (UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof(parent), nullptr, nullptr))
+            ok = CreateProcessW(path.c_str(), &cmd[0], nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi) != FALSE;
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+    }
+    if (parent) CloseHandle(parent);
+    if (!ok) {
+        Log("browser window: detached start failed (%lu), starting normally", GetLastError());
+        ok = (INT_PTR)ShellExecuteW(nullptr, L"open", path.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL) > 32;
+    } else {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return ok;
+}
+
+bool LaunchBrowserWindow(const std::wstring& exe) {
+    std::wstring path = BrowserPath(exe);
+    if (path.empty()) { Log("browser window: %s not found", ToUtf8(exe).c_str()); return false; }
+    wchar_t la[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) return false;
+    std::wstring base = exe.substr(0, exe.size() - 4);
+    std::wstring dir = std::wstring(la) + L"\\Loudmix\\BrowserWindow\\" + base;
+    SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+    std::wstring args;
+    if (IsFirefoxFamily(exe))  // a second copy needs -new-instance; once it runs, ask it for a new window
+        args = (FindRootPid(exe, true) ? L"-new-window -profile \"" : L"-new-instance -profile \"") + dir + L"\"";
+    else
+        args = L"--user-data-dir=\"" + dir + L"\" --no-first-run --no-default-browser-check --new-window";
+#ifdef LOUDMIX_TEST_HEADLESS
+    args += L" --headless=new";
+#endif
+    Log("browser window: starting %s", ToUtf8(exe).c_str());
+    return StartDetached(path, args);
 }
 
 std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const std::wstring& exeLower, DWORD rootPid, bool* anyMuted) {

@@ -243,6 +243,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
 #ifdef LOUDMIX_UI_PREVIEW
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.UiPreview");
     if (false) {
+#elif defined(LOUDMIX_TEST_INSTANCE)
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.TestInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
 #else
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Loudmix.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -317,7 +320,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
         g_visible = false;
         g_trayHintShown = true;
     } else {
-#ifdef LOUDMIX_UI_PREVIEW
+#if defined(LOUDMIX_TEST_INSTANCE)
+        ShowWindow(g_hwnd, SW_SHOWMINNOACTIVE);
+#elif defined(LOUDMIX_UI_PREVIEW)
         ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
 #else
         ShowWindow(g_hwnd, SW_SHOWDEFAULT);

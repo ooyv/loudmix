@@ -483,9 +483,19 @@ void DrawMixer() {
             if (st == 1 && a->winMuted) { status = "Muted in Windows - friends hear nothing"; sc = Col::warn; }
             else if (st == 1) { status = "Live"; sc = Col::green; }
             else if (st == 2) { status = "Can't capture this app"; sc = Col::red; }
+            else if (a->dedicated) { status = "Window closed"; sc = Col::dim; }
             else { status = "Not running - connects when it starts"; sc = Col::dim; }
-            std::string nm = ToUtf8(a->display);
+            if (a->dedicated && st == 1 && !a->winMuted) status = "Live - only this window goes to friends";
+            std::string nm = ToUtf8(a->display) + (a->dedicated ? " - own window" : "");
             SourceRow(AppIcon(a->exe), Acc2(), nm.c_str(), status, sc);
+            if (a->dedicated) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + S(50));
+                if (ImGui::SmallButton(st == 0 ? I_ADD " Open window" : I_ADD " New window")) {
+                    if (!LaunchBrowserWindow(a->exe)) Toast("Couldn't start " + ToUtf8(a->display) + ". Is it installed?");
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                    ImGui::SetTooltip("Loudmix's own %s window. Only what plays here goes to your mic.\nIt has its own profile: sign in there once if a site needs it.", nm.c_str());
+            }
             float m = MeterNorm(a.get(), a->level);
             ImGui::TableNextColumn();
             CoolSliderA("##f", a->friends, 0, 2, "%.0f%%", 100, 1.0f, a->mute ? 0.0f : m);
@@ -522,12 +532,19 @@ void DrawMixer() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(Col::dim, "Its sound goes into your mic. You still hear it normally.");
 
+#ifdef LOUDMIX_UI_PREVIEW
+    static bool previewPicker = getenv("LOUDMIX_PREVIEW_PICKER") != nullptr;
+    if (previewPicker) { previewPicker = false; g_appList = ListAudioApps(true); ImGui::OpenPopup("Add an app"); }
+#endif
     ImGui::SetNextWindowSize(ImVec2(S(500), S(460)), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal("Add an app", nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         if (GhostButton(I_REFRESH "  Refresh")) g_appList = ListAudioApps(true);
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(Col::dim, "Apps playing sound are listed first.");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(Col::dim, "Browser? Pick " I_ADD " Own window to send just one separate window to your mic. Your other browser windows and tabs stay private.");
+        ImGui::PopTextWrapPos();
         ImGui::PushStyleColor(ImGuiCol_ChildBg, Col::bg);
         ImGui::BeginChild("list", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() + S(4))), ImGuiChildFlags_AlwaysUseWindowPadding);
         bool header2 = false;
@@ -537,12 +554,27 @@ void DrawMixer() {
             if (!info.playing && !header2) { header2 = true; SmallCaps("OTHER OPEN APPS"); }
             ImGui::PushID((int)i);
             std::string label = std::string(AppIcon(info.exe)) + "   " + ToUtf8(info.display);
-            if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(0, S(26)))) {
+            const bool browser = IsBrowserExe(info.exe);
+            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0, S(26)))) {
                 E->AddApp(info.exe, info.display);
                 ImGui::CloseCurrentPopup();
             }
+            if (browser && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("Every %s window and tab goes to your mic.", ToUtf8(info.display).c_str());
             ImGui::SameLine();
-            ImGui::TextColored(Col::dim, "%s", ToUtf8(info.exe).c_str());
+            ImGui::TextColored(Col::dim, "%s", browser ? "whole browser" : ToUtf8(info.exe).c_str());
+            if (browser) {
+                const char* ow = I_ADD " Own window";
+                float bw = ImGui::CalcTextSize(ow).x + ImGui::GetStyle().FramePadding.x * 2;
+                ImGui::SameLine(RightX() - bw);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + S(2));
+                if (ImGui::SmallButton(ow)) {
+                    E->AddApp(info.exe, info.display, true);
+                    if (!LaunchBrowserWindow(info.exe)) Toast("Couldn't start " + ToUtf8(info.display) + ".");
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                    ImGui::SetTooltip("Opens a separate %s window just for Loudmix.\nOnly what plays in it goes to your mic.", ToUtf8(info.display).c_str());
+            }
             if (IsVoiceChatApp(info.exe)) { ImGui::SameLine(); ImGui::TextColored(Col::warn, I_WARN " friends would hear themselves"); }
             ImGui::PopID();
         }
@@ -1300,6 +1332,16 @@ void DrawSettings() {
         "2. In Discord (or your game): Settings > Voice > Input Device = \"CABLE Output (VB-Audio Virtual Cable)\".\n"
         "3. In Discord turn OFF Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control, and set Input Sensitivity "
         "by hand - otherwise Discord filters out music and squashes earrape. Use Loudmix's AI noise removal instead.");
+    ImGui::Dummy(ImVec2(0, S(2)));
+    bool hide = p.hideFromRecorders;
+    SwitchRow("Hide Loudmix from screen recorders", &hide);
+    if (hide != p.hideFromRecorders) { p.hideFromRecorders = hide; E->RequestReopen(false, true, false); }
+    if (!hide)
+        Dim("Recorders that capture \"all apps\" (OBS, Medal, Retake...) may record your voice twice: once from the virtual mic and once from Loudmix.");
+    else if (E->friendsOk && !E->friendsHidden)
+        ImGui::TextColored(Col::warn, I_WARN "  Couldn't hide: another app is using CABLE Input, or exclusive mode is off for it in Windows Sound settings.");
+    else
+        Dim("Recorders get your voice once, from the virtual mic, instead of twice.");
     CardEnd();
 
     ImGui::TableNextColumn();
@@ -1467,7 +1509,8 @@ void UiInit(Engine* e, UiPrefs* ui, HWND hwnd, bool justUpdated) {
     SetTheme(ui->theme);
     g_autoCheckAt = 5.0;
 #ifdef LOUDMIX_UI_PREVIEW
-    g_page = PG_STUDIO;
+    if (const char* pg = getenv("LOUDMIX_PREVIEW_PAGE")) g_page = atoi(pg);
+    else g_page = PG_STUDIO;
     U->seenWelcome = true;
     g_autoCheckAt = -1;
 #endif
