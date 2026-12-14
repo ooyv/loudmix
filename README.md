@@ -105,6 +105,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
         <li>Learns your normal pitch, so Girl sounds right from a deep voice and Man from a high one</li>
         <li>Shifts both pitch and throat size (formants), with about 30 ms of delay</li>
         <li>Fine-tune strength, pitch and throat size for each voice</li>
+        <li><b>Make your own voices</b>: pitch, throat size, growl, auto-tune, echo, reverb and more, all heard live. Share them with friends as a code</li>
         <li>Star your favorites, then cycle through them with a hotkey</li>
       </ul>
     </td>

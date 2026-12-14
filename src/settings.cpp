@@ -24,6 +24,10 @@ static uint32_t U(const std::string& s) { return (uint32_t)strtoul(s.c_str(), nu
 std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
     std::ostringstream o;
     Params& p = e.p;
+    for (int i = vfx::CustomFirst(); i < vfx::VoiceCount(); i++)
+        if (!vfx::IsEmpty(i))
+            o << "customVoice=" << vfx::Voices()[i].id << "|" << vfx::Voices()[i].name << "|" << vfx::CustomIconOf(i) << "|"
+              << vfx::VoiceParams(vfx::CopyVoice(i)) << "\n";
     {
         LockS l(e.lock);
         o << "micId=" << ToUtf8(e.micId) << "\n";
@@ -53,11 +57,11 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         std::string favs;
         uint64_t fm = p.voiceFavs;
         const int nv = std::min(vfx::VoiceCount(), kMaxVoices);
-        for (int i = 1; i < nv; i++) if (fm >> i & 1) favs += std::string(favs.empty() ? "" : ",") + vfx::Voices()[i].id;
+        for (int i = 1; i < nv; i++) if ((fm >> i & 1) && !vfx::IsEmpty(i)) favs += std::string(favs.empty() ? "" : ",") + vfx::Voices()[i].id;
         o << "voiceFavs=" << favs << "\n";
         for (int i = 0; i < nv; i++) {
             float s = p.vStrength[i], pt = p.vPitch[i], th = p.vThroat[i];
-            if (s != 1.0f || pt != 0 || th != 0) o << "voiceTweak=" << vfx::Voices()[i].id << "|" << s << "|" << pt << "|" << th << "\n";
+            if ((s != 1.0f || pt != 0 || th != 0) && !vfx::IsEmpty(i)) o << "voiceTweak=" << vfx::Voices()[i].id << "|" << s << "|" << pt << "|" << th << "\n";
         }
         if (p.myVoiceHz > 0) o << "myVoiceHz=" << p.myVoiceHz << "\n";
     }
@@ -95,6 +99,14 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
             int idx = vfx::SavedVoiceIndex(v.c_str());
             if (idx < 0 && !v.empty() && isdigit((unsigned char)v[0])) idx = vfx::VoiceIndex(legacy[std::max(0, std::min(I(v, 0), 4))]);
             p.voice = std::max(0, std::min(idx, kMaxVoices - 1));
+        }
+        else if (k == "customVoice") {
+            std::vector<std::string> f = Split(v, '|');
+            if (f.size() >= 4) {
+                vfx::VoiceDef d;
+                vfx::ParseVoiceParams(f[3], d);
+                vfx::CreateCustom(d, f[1].c_str(), I(f[2], 0), f[0].c_str());
+            }
         }
         else if (k == "voiceFavs") {
             uint64_t fm = 0;

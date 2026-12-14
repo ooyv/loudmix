@@ -840,7 +840,7 @@ void Engine::PollHotkeys() {
         int v = p.voice;
         for (int k = 0; k < n; k++) {
             v = (v + 1) % n;
-            if (v == 0 || !favs || (favs >> v & 1)) break;
+            if (v == 0 || (!vfx::IsEmpty(v) && (!favs || (favs >> v & 1)))) break;
         }
         p.voice = v;
     }

@@ -7,6 +7,7 @@
 #include "dsp.h"
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace vfx {
@@ -471,7 +472,7 @@ private:
 };
 
 // ------------------------------------------------------------------ voice definitions
-enum VoiceCat { VC_PEOPLE, VC_ROBOTS, VC_CREATURES, VC_FUN, VC_COUNT };
+enum VoiceCat { VC_MINE, VC_PEOPLE, VC_ROBOTS, VC_CREATURES, VC_FUN, VC_COUNT };
 
 struct VoiceDef {
     const char* id;
@@ -505,10 +506,31 @@ inline float VoiceRatio(const VoiceDef& v, float userHz, float strength, float p
     ratio = powf(ratio, Clamp(strength, 0.0f, 1.5f)) * exp2f((pitchAdj + extraSemis) / 12.0f);
     return Clamp(ratio, 0.3f, 4.5f);
 }
-int VoiceCount();
+int VoiceCount();               // built-in voices + kMaxCustom slots (empty slots included)
 int VoiceIndex(const char* id);  // -1 if unknown
 int SavedVoiceIndex(const char* id);  // also maps voices that older versions had (-1 if unknown)
 const char* CategoryName(int cat);
+
+// ------------------------------------------------------------------ voices made by the user
+// Fixed slots after the built-in voices, so voice numbers never shift. Only the UI thread changes
+// them; the audio thread reads a locked copy (CopyVoice) and re-applies when CustomVersion() moves.
+constexpr int kMaxCustom = 16;
+int CustomFirst();                    // index of the first slot
+inline bool IsCustom(int idx) { return idx >= CustomFirst() && idx < CustomFirst() + kMaxCustom; }
+bool IsEmpty(int idx);                // an unused custom slot
+int CustomCount();                    // slots in use
+int CustomIconCount();
+const char* CustomIconGlyph(int i);
+int CustomIconOf(int idx);
+int CreateCustom(const VoiceDef& params, const char* name, int icon, const char* id = nullptr);  // -1 if all are used
+void SetCustom(int idx, const VoiceDef& params, const char* name, int icon);  // applies live
+void DeleteCustom(int idx);
+VoiceDef CopyVoice(int idx);          // a consistent copy, from any thread (empty slot: Normal)
+uint32_t CustomVersion();
+std::string VoiceParams(const VoiceDef& v);                 // "hz=215;tract=1.17;..." (non-default values only)
+void ParseVoiceParams(const std::string& s, VoiceDef& v);   // unknown keys are skipped, every value is clamped
+std::string ShareCode(int idx);                             // "LMV1-..." text to paste to a friend
+bool ParseShareCode(const std::string& code, VoiceDef& v, std::string& name, int& icon);
 
 // ------------------------------------------------------------------ the whole voice chain
 class Engine {
@@ -544,14 +566,20 @@ private:
     Reverb rev_;
     float ringPh_ = 0, chPh1_ = 0, chPh2_ = 0, flPh_ = 0, crushHold_ = 0, crushAcc_ = 0, flFb_ = 0;
     const VoiceDef* d_ = nullptr;
+    VoiceDef live_ = {};   // the playing voice (a copy: custom voices may change under us)
+    uint32_t seenVer_ = 0;
+    float cfgHz_ = 0;      // the learned pitch the current settings were made for
+    float echoSm_ = 0;
     float wetMix_ = 1;
 
     float Signature() const { return strength * 7.0f + pitchAdj * 131.0f + throatAdj * 977.0f + extraSemis * 3.3f; }
 
     void Configure(int idx, bool reset) {
-        const VoiceDef* v = &Voices()[std::max(0, std::min(idx, VoiceCount() - 1))];
+        live_ = CopyVoice(std::max(0, std::min(idx, VoiceCount() - 1)));
+        const VoiceDef* v = &live_;
         d_ = v;
         float s = Clamp(strength, 0.0f, 1.5f);
+        cfgHz_ = sh.learnedHz;
         float userHz = Clamp(sh.learnedHz, 70.0f, 320.0f);
         // own throat size, guessed from the speaking pitch: men ~1.0, women ~1.17
         float userTract = 1.0f + 0.17f * Clamp((userHz - 140.0f) / 60.0f, 0.0f, 1.0f);
@@ -577,19 +605,20 @@ private:
                   v->drive > 0 || v->ringMix > 0 || v->crushBits > 0 || v->chorus > 0 || v->flanger > 0 || v->echoMix > 0 || v->reverb > 0;
         active_ = (shift || fx) && s > 0.001f;
         wetMix_ = Clamp(s, 0.0f, 1.0f);
-        hp1_ = Biquad(); hp2_ = Biquad(); lp1_ = Biquad(); lp2_ = Biquad(); peak_ = Biquad(); low_ = Biquad(); high_ = Biquad();
+        if (reset) { hp1_ = Biquad(); hp2_ = Biquad(); lp1_ = Biquad(); lp2_ = Biquad(); peak_ = Biquad(); low_ = Biquad(); high_ = Biquad(); }
         if (v->hp > 0) { hp1_.HighPass(v->hp); hp2_.HighPass(v->hp); }
         if (v->lp > 0) { lp1_.LowPass(v->lp); lp2_.LowPass(v->lp); }
         if (v->peakDb != 0) peak_.Peak(v->peakHz, v->peakDb * s, v->peakQ);
         if (v->lowDb != 0) low_.LowShelfQ(180.0f, v->lowDb * s, 0.7f);
         if (v->highDb != 0) high_.HighShelfQ(5000.0f, v->highDb * s, 0.7f);
-        breathHp_ = Biquad();
         breathHp_.HighPass(1800.0f);
-        echoLp_ = Biquad();
         echoLp_.LowPass(3500.0f);
         rev_.size = v->roomSize;
         if (reset) {
             echo_.Clear(); chorusD_.Clear(); flangeD_.Clear(); rev_.Clear(); noise_.Reset();
+            breathHp_ = Biquad(); breathHp_.HighPass(1800.0f);
+            echoLp_ = Biquad(); echoLp_.LowPass(3500.0f);
+            echoSm_ = v->echoMs;
             flFb_ = 0;
             sh.Reset();
         }
@@ -598,10 +627,12 @@ private:
     inline float Sample(float x) {
         // switching voices (or tweaks): fade out, reconfigure, fade back in
         float sig = Signature();
-        if (cur_ < 0) { cur_ = want_; tweakSig_ = sig; Configure(cur_, true); fade_ = 0; fadeDir_ = 1; }
+        if (cur_ < 0) { cur_ = want_; tweakSig_ = sig; seenVer_ = CustomVersion(); Configure(cur_, true); fade_ = 0; fadeDir_ = 1; }
         if (want_ != cur_) { if (fadeDir_ != -1) fadeDir_ = -1; }
-        else if (sig != tweakSig_ && fadeDir_ == 0) {  // slider tweaks apply live
+        else if (fadeDir_ == 0 && (sig != tweakSig_ || (CustomVersion() != seenVer_ && IsCustom(cur_)) ||
+                                   fabsf(sh.learnedHz - cfgHz_) > cfgHz_ * 0.03f)) {  // live changes (also: your voice got learned)
             tweakSig_ = sig;
+            seenVer_ = CustomVersion();
             bool was = active_;
             int lat = sh.Latency();
             Configure(cur_, false);
@@ -610,7 +641,7 @@ private:
         }
         if (fadeDir_ == -1) {
             fade_ -= 1.0f / 480.0f;
-            if (fade_ <= 0) { fade_ = 0; cur_ = want_; tweakSig_ = sig; Configure(cur_, true); fadeDir_ = 1; }
+            if (fade_ <= 0) { fade_ = 0; cur_ = want_; tweakSig_ = sig; seenVer_ = CustomVersion(); Configure(cur_, true); fadeDir_ = 1; }
         } else if (fadeDir_ == 1) {
             fade_ += 1.0f / 480.0f;
             if (fade_ >= 1) { fade_ = 1; fadeDir_ = 0; }
@@ -665,7 +696,8 @@ private:
             y = crushHold_;
         }
         if (v.echoMix > 0) {
-            float e = echo_.Tap(v.echoMs * kSR / 1000.0f);
+            echoSm_ += (v.echoMs - echoSm_) * 0.0004f;  // a changed echo time glides (no zipper clicks)
+            float e = echo_.Tap(echoSm_ * kSR / 1000.0f);
             echo_.Push(y + echoLp_.Run(e) * v.echoFb);
             y += e * v.echoMix * wetMix_;
         }
