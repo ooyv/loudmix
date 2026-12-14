@@ -1039,8 +1039,6 @@ void DrawStudio() {
 // ================================================================== VOICE FX
 static int g_voiceCat = -1;  // -1 all, -2 favorites, else a vfx::VoiceCat
 static char g_voiceSearch[64] = "";
-static float g_inSm = 0, g_outSm = 0;
-static double g_lastTalk = -10;
 
 static ImVec4 CatCol(int cat) {
     static const uint32_t c[vfx::VC_COUNT] = {0x2EE6A0, 0xFF5FA2, 0x22C7E0, 0xFF5B4F, 0xFFB020};
@@ -1134,55 +1132,6 @@ static bool WrapPill(const char* label, bool active, int count, bool first) {
 }
 
 // log-scale pitch ruler: where your voice is and where the voice takes it
-static void PitchMap(float w) {
-    Params& p = E->p;
-    const int cur = CurVoice();
-    const vfx::VoiceDef& v = vfx::Voices()[cur];
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 q = ImGui::GetCursorScreenPos();
-    const float lo = 55, hi = 520, top = q.y + S(26), bh = S(8);
-    auto X = [&](float hz) { return q.x + w * Clamp(logf(hz / lo) / logf(hi / lo), 0.0f, 1.0f); };
-    // zones
-    struct Z { float a, b; const char* n; uint32_t c; } zones[] = {
-        {55, 100, "Deep", 0x3B6FE0}, {100, 160, "Man", 0x4F8BFF}, {160, 255, "Woman", 0xFF5FA2}, {255, 520, "High", 0xA472FF}};
-    for (auto& z : zones) {
-        dl->AddRectFilled(ImVec2(X(z.a) + S(1), top), ImVec2(X(z.b) - S(1), top + bh), U32(HexCol(z.c), 0.35f), S(4));
-        ImVec2 ts = ImGui::CalcTextSize(z.n);
-        dl->AddText(ImVec2((X(z.a) + X(z.b) - ts.x) * 0.5f, top + bh + S(5)), U32(Col::dim), z.n);
-    }
-    // live values (held briefly after you stop talking), else your usual pitch and where this voice puts it
-    double now = ImGui::GetTime();
-    float in = p.voiceInHz, out = p.voiceOutHz, learned = p.myVoiceHz;
-    float usual = learned > 0 ? learned : 120.0f;
-    bool talking = in > 0;
-    if (talking) g_lastTalk = now;
-    float expectIn = usual, expectOut = cur == 0 ? 0.0f : (v.monoHz > 0 ? v.monoHz :
-        usual * vfx::VoiceRatio(v, usual, p.vStrength[cur], p.vPitch[cur], p.pitchSemis));
-    bool live = now - g_lastTalk < 0.6;
-    float tIn = talking ? in : expectIn, tOut = talking ? (out > 0 ? out : 0.0f) : expectOut;
-    if (g_inSm <= 0) g_inSm = tIn;
-    g_inSm += (tIn - g_inSm) * 0.25f;
-    if (tOut > 0) { if (g_outSm <= 0) g_outSm = tOut; g_outSm += (tOut - g_outSm) * 0.25f; } else g_outSm = 0;
-    ImGui::PushFont(g_fontBold, 0.0f);
-    char buf[48];
-    if (g_outSm > 0 && fabsf(X(g_outSm) - X(g_inSm)) > S(2)) {
-        float x = X(g_outSm);
-        dl->AddLine(ImVec2(X(g_inSm), top + bh * 0.5f), ImVec2(x, top + bh * 0.5f), U32(Acc1(), 0.8f), S(2));
-        dl->AddCircleFilled(ImVec2(x, top + bh * 0.5f), S(7), U32(Acc1()));
-        snprintf(buf, sizeof(buf), "%.0f Hz", g_outSm);
-        ImVec2 ts = ImGui::CalcTextSize(buf);
-        dl->AddText(ImVec2(Clamp(x - ts.x * 0.5f, q.x, q.x + w - ts.x), q.y), U32(Acc1()), buf);
-    }
-    float xi = X(g_inSm);
-    dl->AddCircleFilled(ImVec2(xi, top + bh * 0.5f), S(6), U32(Col::card));
-    dl->AddCircle(ImVec2(xi, top + bh * 0.5f), S(6), live ? IM_COL32_WHITE : U32(Col::dim), 0, S(2));
-    ImGui::PopFont();
-    ImGui::Dummy(ImVec2(w, S(26) + bh + S(5) + ImGui::GetTextLineHeight()));
-    if (live) Dim("Live: you %.0f Hz%s", g_inSm, g_outSm > 0 ? "  \xE2\x86\x92  voice above" : "");
-    else if (learned > 0) Dim("Your normal voice: about %.0f Hz. Voices are tuned to it.", learned);
-    else Dim("Talk for a few seconds and Loudmix learns your voice.");
-}
-
 void DrawVoiceHero() {
     Params& p = E->p;
     const int cur = CurVoice();
@@ -1263,7 +1212,7 @@ void DrawVoiceHero() {
     ImGui::TextColored(Col::dim, "(in your headphones)");
     ImGui::EndGroup();
 
-    // ---- right: tune it + pitch map
+    // ---- right: tune it, test it
     if (wide) ImGui::SameLine(0, gap);
     else ImGui::Dummy(ImVec2(0, S(6)));
     ImGui::BeginGroup();
@@ -1281,10 +1230,9 @@ void DrawVoiceHero() {
     CoolSliderA("##vt", p.vThroat[cur], -1, 1, "%+.0f%%", 100, 0.0f, -1, rw);
     ImGui::PopID();
     ImGui::EndDisabled();
-    ImGui::Dummy(ImVec2(0, S(2)));
-    SmallCaps("YOUR PITCH");
-    PitchMap(rw);
-    // test: record what friends hear and play it back
+    ImGui::Dummy(ImVec2(0, S(4)));
+    SmallCaps("TEST IT");
+    // record what friends hear and play it back
     int ts = p.testState;
     float tb = (rw - S(8)) / 2;
     if (ts == TS_RECORDING) {
