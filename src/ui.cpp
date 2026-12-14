@@ -50,7 +50,7 @@ Engine* E = nullptr;
 UiPrefs* U = nullptr;
 HWND g_hwnd = nullptr;
 
-enum Page { PG_MIXER, PG_STUDIO, PG_FX, PG_SOUNDBOARD, PG_HOTKEYS, PG_SETTINGS, PG_COUNT };
+enum Page { PG_MIXER, PG_STUDIO, PG_FX, PG_EARRAPE, PG_SOUNDBOARD, PG_HOTKEYS, PG_SETTINGS, PG_COUNT };
 int g_page = PG_MIXER;
 
 int g_capture = -1;  // hotkey being recorded: 0..HK_COUNT-1, or 1000 for a clip
@@ -317,7 +317,7 @@ void DrawEarrapeButton(float width, float height) {
     dl->AddText(ImVec2(pos.x + (width - ts.x) / 2 + shake, pos.y + (height - ts.y) / 2), IM_COL32_WHITE, label);
     ImGui::PopFont();
     if (hov && !act)
-        ImGui::SetTooltip("Hold to blast your mic. Right-click to lock it on/off.\nStyle and power are in Voice FX.");
+        ImGui::SetTooltip("Hold to blast your mic. Right-click to lock it on/off.\nModes and power are on the EARRAPE page.");
 }
 
 void DrawSidebar(float width) {
@@ -340,7 +340,7 @@ void DrawSidebar(float width) {
     UpdateStatus us = UpdaterGet();
     const char* upBadge = (us.state == UP_AVAILABLE || us.state == UP_READY) ? "NEW" : nullptr;
     struct { const char* icon; const char* label; } nav[PG_COUNT] = {
-        {I_VOLUME, "Mixer"}, {I_EQ, "Mic Studio"}, {I_EMOJI, "Voice FX"}, {I_GRID, "Soundboard"}, {I_KEY, "Hotkeys"}, {I_SETTINGS, "Settings"}};
+        {I_VOLUME, "Mixer"}, {I_EQ, "Mic Studio"}, {I_EMOJI, "Voice FX"}, {I_BOLT, "EARRAPE"}, {I_GRID, "Soundboard"}, {I_KEY, "Hotkeys"}, {I_SETTINGS, "Settings"}};
     for (int i = 0; i < PG_COUNT; i++)
         if (NavItem(nav[i].icon, nav[i].label, g_page == i, i == PG_SETTINGS ? upBadge : nullptr)) g_page = i;
 
@@ -1821,7 +1821,7 @@ static void DrawVoiceBuilder() {
 
 void DrawFx() {
     Params& p = E->p;
-    PageHeader("Voice FX", "Voices that adapt to your own voice, the EARRAPE button, and how your mic opens.");
+    PageHeader("Voice FX", "Voices that adapt to your own voice, and how your mic opens. EARRAPE has its own page now.");
 
     DrawVoiceHero();
     ImGui::Dummy(ImVec2(0, S(4)));
@@ -1831,41 +1831,6 @@ void DrawFx() {
     ImGui::Dummy(ImVec2(0, S(4)));
     if (BeginGrid("fx2", 2)) {
         ImGui::TableNextColumn();
-        CardBegin("##er", "EARRAPE", nullptr, I_BOLT);
-        static const char* styles[ER_COUNT] = {"Clear", "Crunchy", "Destroyed"};
-        static const char* sdesc[ER_COUNT] = {
-            "Insanely loud, but every word stays understandable. Your voice is levelled, sharpened and pushed into a limiter.",
-            "Loud and distorted, still readable. More grit and bass.",
-            "Pure noise: hard clipping and max bass (the old Loudmix 1.0 sound)."};
-        int style = p.earrapeStyle;
-        if (Segmented("erstyle", &style, styles, ER_COUNT)) p.earrapeStyle = style;
-        Dim("%s", sdesc[std::max(0, std::min(style, ER_COUNT - 1))]);
-        ImGui::TextColored(Col::dim, "Power");
-        CoolSliderA("##erpow", p.earrapePowerDb, 10, 40, "+%.0f dB", 1, 30.0f);
-        ImGui::AlignTextToFramePadding();
-        ToggleSwitchA("##erapps", p.earrapeApps);
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Also blast app audio (music / game)");
-        bool lock = p.earrapeToggle;
-        ToggleSwitch("##erlock", &lock);
-        p.earrapeToggle = lock;
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Lock on");
-        ImGui::Dummy(ImVec2(0, S(4)));
-        DrawEarrapeButton(ImGui::GetContentRegionAvail().x, S(64));
-        Dim("Hotkeys: hold %s, toggle %s.", HotkeyName(E->hk[HK_EARRAPE_HOLD]).c_str(), HotkeyName(E->hk[HK_EARRAPE_TOGGLE]).c_str());
-        CardEnd();
-
-        ImGui::TableNextColumn();
-        CardBegin("##loud", "Always-on loudness", nullptr, I_VOLUME);
-        LabeledSlider("Mic boost", "##boost", p.boostDb, 0, 40, "+%.0f dB", 1, 0);
-        LabeledSlider("Bass boost", "##bass", p.bassDb, 0, 24, "+%.0f dB", 1, 0);
-        LabeledSlider("Distortion", "##dist", p.distortion, 0, 1, "%.0f%%", 100, 0);
-        if (p.boostDb > 18) ImGui::TextColored(Col::red, I_WARN "  Earrape territory");
-        CardEnd();
-        ImGui::Dummy(ImVec2(0, S(4)));
         CardBegin("##mode", "Mic mode", nullptr, I_MIC);
         static const char* modes[2] = {"Always on", "Push-to-talk"};
         int mode = p.micMode;
@@ -1888,6 +1853,461 @@ void DrawFx() {
 }
 
 // ================================================================== SOUNDBOARD
+// ================================================================== EARRAPE
+struct ErMode { const char* name; const char* desc; const char* icon; uint32_t col; };
+static const ErMode kErModes[ER_COUNT] = {
+    {"Clear", "Insanely loud, but every word stays understandable", I_MIC, 0x22C7E0},
+    {"Crunchy", "Loud and distorted, still readable. More grit and bass", I_VOLUME, 0xFFB020},
+    {"Destroyed", "Pure noise: hard clipping and max bass (the Loudmix 1.0 sound)", "\xE2\x98\xA0", 0xFF5B4F},
+    {"Nuke", "Opens with a giant explosion, then your voice at max", "\xE2\x98\xA2", 0xFF3B1F},
+    {"Air horn", "BWAA BWA BWAAAA, then a loud, clear voice", "\xEE\x9E\x89", 0xFF5FA2},
+    {"Bass drop", "An 808 drop, then a sub bass an octave under your voice", "\xEE\x9F\xB5", 0x8F6BFF},
+    {"Deep fried", "Crushed to 4 bits: the worst webcam mic ever made", "\xE2\x99\xA8", 0xFF8A00},
+    {"Glitch", "Random stutters, chipmunk bursts, slow-mo and reverse", "\xE2\x96\x9A", 0x2EE6A0},
+    {"Doom echo", "An echo that piles up into a wall of noise", "\xE2\x97\x8E", 0x4F8BFF},
+};
+static int CurErStyle() { return std::max(0, std::min(E->p.earrapeStyle.load(), ER_COUNT - 1)); }
+
+static void ErTile(int i, float w, float h) {
+    Params& p = E->p;
+    const ErMode& m = kErModes[i];
+    ImGui::PushID(i);
+    ImVec2 q = ImGui::GetCursorScreenPos(), e(q.x + w, q.y + h);
+    bool clicked = ImGui::InvisibleButton("t", ImVec2(w, h));
+    bool hov = ImGui::IsItemHovered(), sel = CurErStyle() == i;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec4 cc = HexCol(m.col);
+    if (sel) {
+        int v0 = dl->VtxBuffer.Size;
+        dl->AddRectFilled(q, e, IM_COL32_WHITE, S(14));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(cc), U32(Lerp4(cc, HexCol(0xFF2D55), 0.55f)));
+    } else {
+        dl->AddRectFilled(q, e, U32(hov ? Col::card2 : Col::bg), S(14));
+        if (hov) dl->AddRect(q, e, U32(cc, 0.6f), S(14), S(1.5f));
+    }
+    float r = S(21);
+    ImVec2 c(q.x + S(12) + r, q.y + h * 0.5f);
+    dl->AddCircleFilled(c, r, sel ? IM_COL32(255, 255, 255, 60) : U32(cc, hov ? 0.26f : 0.16f));
+    ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 1.25f);
+    ImVec2 is = ImGui::CalcTextSize(m.icon);
+    dl->AddText(ImVec2(c.x - is.x * 0.5f, c.y - is.y * 0.5f), sel ? IM_COL32_WHITE : U32(cc), m.icon);
+    ImGui::PopFont();
+    float tx = c.x + r + S(12), tw = e.x - S(12) - tx;
+    ImGui::PushFont(g_fontBold, 0.0f);
+    float lh = ImGui::GetTextLineHeight();
+    dl->AddText(ImVec2(tx, c.y - lh - S(1)), sel ? IM_COL32_WHITE : U32(Col::text), m.name);
+    float nameW = ImGui::CalcTextSize(m.name).x;
+    ImGui::PopFont();
+    if (er::HasIntro(i)) {  // a small badge: this one opens with a blast
+        const char* b = "INTRO BLAST";
+        ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 0.68f);
+        ImVec2 bs = ImGui::CalcTextSize(b);
+        ImVec2 b0(tx + nameW + S(8), c.y - lh * 0.5f - bs.y * 0.5f - S(3)), b1(b0.x + bs.x + S(10), b0.y + bs.y + S(4));
+        if (b1.x < e.x - S(8)) {
+            dl->AddRectFilled(b0, b1, sel ? IM_COL32(255, 255, 255, 55) : U32(cc, 0.2f), S(6));
+            dl->AddText(ImVec2(b0.x + S(5), b0.y + S(2)), sel ? IM_COL32_WHITE : U32(cc), b);
+        }
+        ImGui::PopFont();
+    }
+    bool cut = TextFit(dl, ImVec2(tx, c.y + S(2)), sel ? IM_COL32(255, 255, 255, 215) : U32(Col::dim), m.desc, tw);
+    if (hov && cut) ImGui::SetTooltip("%s", m.desc);
+    if (clicked) p.earrapeStyle = i;
+    ImGui::PopID();
+}
+
+static void ErGrid(int from, int to) {
+    float avail = ImGui::GetContentRegionAvail().x, sp = S(10);
+    int cols = std::max(1, std::min(3, (int)((avail + sp) / (S(260) + sp))));
+    float tw = (avail - sp * (cols - 1)) / cols, th = S(70);
+    for (int k = from; k < to; k++) {
+        if ((k - from) % cols) ImGui::SameLine(0, sp);
+        ErTile(k, tw, th);
+    }
+}
+
+void DrawEarrape() {
+    Params& p = E->p;
+    PageHeader("EARRAPE", "Blast your mic for your friends. Pick a mode, then hold the button or your hotkey.");
+    const int style = CurErStyle();
+    const ErMode& m = kErModes[style];
+    if (BeginGrid("erhero", 2)) {
+        ImGui::TableNextColumn();
+        CardBegin("##erbtn", nullptr);
+        SmallCaps("MODE");
+        ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.45f);
+        ImGui::TextColored(HexCol(m.col), "%s  %s", m.icon, m.name);
+        ImGui::PopFont();
+        Dim("%s", m.desc);
+        ImGui::Dummy(ImVec2(0, S(6)));
+        DrawEarrapeButton(ImGui::GetContentRegionAvail().x, S(92));
+        ImGui::Dummy(ImVec2(0, S(2)));
+        {
+            auto key = [](uint32_t k) { return HkVk(k) ? HotkeyName(k) : std::string("not set"); };
+            Dim("Hold to blast, right-click to lock. Hotkeys: hold %s, toggle %s (change them in Hotkeys).",
+                key(E->hk[HK_EARRAPE_HOLD]).c_str(), key(E->hk[HK_EARRAPE_TOGGLE]).c_str());
+        }
+        CardEnd();
+
+        ImGui::TableNextColumn();
+        CardBegin("##erset", "Settings", nullptr, I_SETTINGS);
+        ImGui::TextColored(Col::dim, "Power");
+        CoolSliderA("##erpow", p.earrapePowerDb, 10, 40, "+%.0f dB", 1, 30.0f);
+        ImGui::Dummy(ImVec2(0, S(2)));
+        ImGui::AlignTextToFramePadding();
+        ToggleSwitchA("##erapps", p.earrapeApps);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Also blast app audio (music / game)");
+        bool lock = p.earrapeToggle;
+        ToggleSwitch("##erlock", &lock);
+        p.earrapeToggle = lock;
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Lock on");
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (er::HasIntro(style)) Dim("%s plays its intro blast once every time you press. Power above +30 dB keeps it at full blast.", m.name);
+        else Dim("Only your friends hear it, unless your own mic is turned up for you in the Mixer.");
+        CardEnd();
+        EndGrid();
+    }
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##ermodes", nullptr);
+    SmallCaps("CHAOS");
+    ImGui::SameLine(0, S(8));
+    ImGui::TextColored(Col::dim, "the new ones. The first three open with a blast");
+    ErGrid(kFirstChaos, ER_COUNT);
+    ImGui::Dummy(ImVec2(0, S(8)));
+    SmallCaps("CLASSIC");
+    ErGrid(0, kFirstChaos);
+    CardEnd();
+
+    ImGui::Dummy(ImVec2(0, S(4)));
+    CardBegin("##loud", "Always-on loudness", nullptr, I_VOLUME);
+    if (BeginGrid("loudg", 3)) {
+        ImGui::TableNextColumn();
+        LabeledSlider("Mic boost", "##boost", p.boostDb, 0, 40, "+%.0f dB", 1, 0);
+        ImGui::TableNextColumn();
+        LabeledSlider("Bass boost", "##bass", p.bassDb, 0, 24, "+%.0f dB", 1, 0);
+        ImGui::TableNextColumn();
+        LabeledSlider("Distortion", "##dist", p.distortion, 0, 1, "%.0f%%", 100, 0);
+        EndGrid();
+    }
+    if (p.boostDb > 18) ImGui::TextColored(Col::red, I_WARN "  Earrape territory");
+    else Dim("These stay on all the time, not only while you hold EARRAPE.");
+    CardEnd();
+}
+
+// ================================================================== sound trimmer
+#define I_CUT "\xEE\xA3\x86"
+static struct {
+    std::shared_ptr<Clip> c;
+    bool openReq = false;
+    float s0 = 0, s1 = 0, fi = 0, fo = 0;      // what it was when opened (Cancel restores it)
+    float a = 0, b = 0;                          // the selection, seconds
+    float v0 = 0, v1 = 0;                        // visible range, seconds
+    bool ready = false;
+    int drag = 0;                                // 1 = start handle, 2 = end handle
+    std::vector<ImVec2> peaks;                   // min/max per pixel column of the visible range
+    float pv0 = -1, pv1 = -1;
+    int pw = 0;
+} g_tr;
+
+static void OpenTrimmer(const std::shared_ptr<Clip>& c) {
+    g_tr.c = c;
+    g_tr.openReq = true;
+    g_tr.ready = false;
+    g_tr.drag = 0;
+    g_tr.s0 = c->trimStart; g_tr.s1 = c->trimEnd; g_tr.fi = c->fadeIn; g_tr.fo = c->fadeOut;
+}
+
+static std::string TimeStr(float t) {
+    t = std::max(0.0f, t);
+    int m = (int)(t / 60);
+    char b[32];
+    snprintf(b, sizeof(b), "%d:%06.3f", m, t - m * 60);
+    return b;
+}
+
+static void TrimApply() {
+    Clip* c = g_tr.c.get();
+    const float len = c->Seconds();
+    c->trimStart = g_tr.a < 0.0005f ? 0.0f : g_tr.a;
+    c->trimEnd = g_tr.b > len - 0.0005f ? 0.0f : g_tr.b;
+}
+
+static void TrimPeaks(int w) {
+    const Clip* c = g_tr.c.get();
+    if (g_tr.pw == w && g_tr.pv0 == g_tr.v0 && g_tr.pv1 == g_tr.v1) return;
+    g_tr.pw = w; g_tr.pv0 = g_tr.v0; g_tr.pv1 = g_tr.v1;
+    g_tr.peaks.assign(w, ImVec2(0, 0));
+    const size_t total = c->pcm.size() / 2;
+    const float* d = c->pcm.data();
+    for (int x = 0; x < w; x++) {
+        size_t i0 = (size_t)std::max(0.0, (g_tr.v0 + (g_tr.v1 - g_tr.v0) * x / (double)w) * kRate);
+        size_t i1 = (size_t)std::max(0.0, (g_tr.v0 + (g_tr.v1 - g_tr.v0) * (x + 1) / (double)w) * kRate);
+        i0 = std::min(i0, total); i1 = std::min(std::max(i1, i0 + 1), total);
+        size_t step = std::max<size_t>(1, (i1 - i0) / 2000);  // long views: sample the column
+        float lo = 0, hi = 0;
+        for (size_t i = i0; i < i1; i += step) {
+            float v = 0.5f * (d[2 * i] + d[2 * i + 1]);
+            lo = std::min(lo, v); hi = std::max(hi, v);
+        }
+        g_tr.peaks[x] = ImVec2(lo, hi);
+    }
+}
+
+// finds where the sound really starts and ends (cuts leading and trailing silence)
+static void TrimSilence() {
+    const Clip* c = g_tr.c.get();
+    const size_t total = c->pcm.size() / 2;
+    const float* d = c->pcm.data();
+    float pk = 0;
+    for (size_t i = 0; i < 2 * total; i++) pk = std::max(pk, fabsf(d[i]));
+    float thr = std::max(pk * 0.03f, 0.002f);
+    size_t first = 0, last = total;
+    for (size_t i = 0; i < total; i++) if (std::max(fabsf(d[2 * i]), fabsf(d[2 * i + 1])) > thr) { first = i; break; }
+    for (size_t i = total; i-- > 0;) if (std::max(fabsf(d[2 * i]), fabsf(d[2 * i + 1])) > thr) { last = i + 1; break; }
+    if (last <= first) return;
+    g_tr.a = std::max(0.0f, first / (float)kRate - 0.01f);
+    g_tr.b = std::min(c->Seconds(), last / (float)kRate + 0.04f);
+}
+
+static void DrawTrimmer() {
+    if (g_tr.openReq) { g_tr.openReq = false; ImGui::OpenPopup("Trim sound"); }
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(std::min(vp->WorkSize.x * 0.9f, S(980)), 0), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, Col::bg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(22), S(18)));
+    if (!ImGui::BeginPopupModal("Trim sound", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        if (g_tr.c && !g_tr.openReq) { E->StopPreview(); g_tr.c.reset(); }
+        return;
+    }
+    Clip* c = g_tr.c.get();
+    bool close = false;
+    auto cancel = [&] {
+        if (c) { c->trimStart = g_tr.s0; c->trimEnd = g_tr.s1; c->fadeIn = g_tr.fi; c->fadeOut = g_tr.fo; }
+        close = true;
+    };
+    const float W = std::min(vp->WorkSize.x * 0.9f, S(980)) - S(44);
+
+    // ---- header
+    ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.5f);
+    ImGui::TextUnformatted("Trim sound");
+    ImGui::PopFont();
+    ImGui::SameLine(0, S(14));
+    ImGui::AlignTextToFramePadding();
+    std::string nm = c ? ToUtf8(c->name) : "";
+    ImGui::TextColored(Col::dim, "%s", nm.c_str());
+    ImGui::SameLine(W + S(22) - ImGui::GetFrameHeight());
+    if (IconButton("\xEE\x9C\x91", "close", "Close without saving")) cancel();
+    ImGui::Dummy(ImVec2(W, S(2)));
+
+    if (!c || c->failed) {
+        Dim("Loudmix can't read this file.");
+        if (GhostButton("Close", ImVec2(S(120), 0))) close = true;
+    } else if (!c->loaded) {
+        Dim("Loading the sound...");
+    } else {
+        const float len = c->Seconds();
+        if (!g_tr.ready) {
+            g_tr.ready = true;
+            g_tr.a = std::min(c->trimStart.load(), len);
+            g_tr.b = c->trimEnd > 0 ? std::min(c->trimEnd.load(), len) : len;
+            if (g_tr.b <= g_tr.a + 0.01f) { g_tr.a = 0; g_tr.b = len; }
+            g_tr.v0 = 0; g_tr.v1 = len; g_tr.pw = 0;
+        }
+        const float minLen = 0.05f;
+
+        // ---- waveform
+        const float wh = S(180), rulerH = S(20);
+        ImVec2 q = ImGui::GetCursorScreenPos(), e(q.x + W, q.y + wh);
+        ImGui::InvisibleButton("wave", ImVec2(W, wh));
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float span = std::max(g_tr.v1 - g_tr.v0, 1e-4f);
+        auto toX = [&](float t) { return q.x + (t - g_tr.v0) / span * W; };
+        auto toT = [&](float x) { return Clamp(g_tr.v0 + (x - q.x) / W * span, 0.0f, len); };
+        const float mx = ImGui::GetIO().MousePos.x;
+        // zoom with the wheel, around the mouse
+        if (hov && ImGui::GetIO().MouseWheel != 0) {
+            float at = toT(mx), k = ImGui::GetIO().MouseWheel > 0 ? 0.8f : 1.25f;
+            float ns = Clamp(span * k, 0.05f, len);
+            float f = (mx - q.x) / W;
+            g_tr.v0 = Clamp(at - ns * f, 0.0f, std::max(0.0f, len - ns));
+            g_tr.v1 = g_tr.v0 + ns;
+        }
+        const float xa = toX(g_tr.a), xb = toX(g_tr.b), grab = S(10);
+        if (ImGui::IsItemActivated()) {
+            if (fabsf(mx - xa) < grab && fabsf(mx - xa) <= fabsf(mx - xb)) g_tr.drag = 1;
+            else if (fabsf(mx - xb) < grab) g_tr.drag = 2;
+            else if (mx < xa) g_tr.drag = 1;
+            else if (mx > xb) g_tr.drag = 2;
+            else { g_tr.drag = 0; E->PreviewClip(g_tr.c, toT(mx)); }  // click inside: listen from there
+        }
+        const bool mouseOk = ImGui::IsMousePosValid();
+        if (act && mouseOk && g_tr.drag == 1) g_tr.a = Clamp(toT(mx), 0.0f, g_tr.b - minLen);
+        if (act && mouseOk && g_tr.drag == 2) g_tr.b = Clamp(toT(mx), g_tr.a + minLen, len);
+        if (ImGui::IsItemDeactivated() && g_tr.drag) {  // let go of a handle: hear the new cut
+            TrimApply();
+            E->PreviewClip(g_tr.c, g_tr.drag == 1 ? g_tr.a : std::max(g_tr.a, g_tr.b - 1.5f));
+            g_tr.drag = 0;
+        }
+        if (act && g_tr.drag) TrimApply();
+
+        TrimPeaks((int)W);
+        dl->AddRectFilled(q, ImVec2(e.x, e.y + rulerH), U32(Col::card), S(12));
+        const float mid = q.y + wh * 0.5f, amp = wh * 0.44f;
+        ImU32 inCol = U32(Acc1()), outCol = U32(Col::dim, 0.45f);
+        for (int x = 0; x < (int)g_tr.peaks.size(); x++) {
+            float t = g_tr.v0 + span * (x + 0.5f) / W;
+            ImVec2 pk = g_tr.peaks[x];
+            float y0 = mid - pk.y * amp, y1 = mid - pk.x * amp;
+            if (y1 - y0 < 1) { y0 -= 0.5f; y1 += 0.5f; }
+            dl->AddLine(ImVec2(q.x + x + 0.5f, y0), ImVec2(q.x + x + 0.5f, y1), (t >= g_tr.a && t <= g_tr.b) ? inCol : outCol);
+        }
+        dl->AddLine(ImVec2(q.x, mid), ImVec2(e.x, mid), IM_COL32(255, 255, 255, 20));
+        // shade what gets cut
+        dl->PushClipRect(q, ImVec2(e.x, e.y + rulerH), true);
+        if (xa > q.x) dl->AddRectFilled(q, ImVec2(xa, e.y), IM_COL32(0, 0, 0, 110), S(12), ImDrawFlags_RoundLeft);
+        if (xb < e.x) dl->AddRectFilled(ImVec2(xb, q.y), e, IM_COL32(0, 0, 0, 110), S(12), ImDrawFlags_RoundRight);
+        // fades
+        if (c->fadeIn > 0) dl->AddLine(ImVec2(xa, e.y - S(6)), ImVec2(toX(g_tr.a + c->fadeIn), q.y + S(6)), U32(Col::text, 0.5f), S(1.5f));
+        if (c->fadeOut > 0) dl->AddLine(ImVec2(toX(g_tr.b - c->fadeOut), q.y + S(6)), ImVec2(xb, e.y - S(6)), U32(Col::text, 0.5f), S(1.5f));
+        // handles
+        for (int h = 0; h < 2; h++) {
+            float x = h ? xb : xa;
+            bool hot = g_tr.drag == h + 1 || (hov && !act && fabsf(mx - x) < grab);
+            ImU32 col = hot ? IM_COL32_WHITE : U32(Acc2());
+            dl->AddLine(ImVec2(x, q.y), ImVec2(x, e.y), col, S(2.5f));
+            ImVec2 t0(h ? x - S(14) : x, q.y), t1(h ? x : x + S(14), q.y + S(24));
+            dl->AddRectFilled(t0, t1, col, S(4), h ? ImDrawFlags_RoundLeft : ImDrawFlags_RoundRight);
+        }
+        // playhead
+        float pp = c->previewPos;
+        if (pp >= 0) {
+            float x = toX(pp);
+            if (x >= q.x && x <= e.x) dl->AddLine(ImVec2(x, q.y), ImVec2(x, e.y), IM_COL32_WHITE, S(1.5f));
+        }
+        // ruler
+        float stepT = 0.01f;
+        for (float s : {0.01f, 0.02f, 0.05f, 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 15.0f, 30.0f, 60.0f})
+            if (W / (span / s) >= S(80)) { stepT = s; break; } else stepT = s;
+        for (float t = ceilf(g_tr.v0 / stepT) * stepT; t <= g_tr.v1 + 1e-4f; t += stepT) {
+            float x = toX(t);
+            dl->AddLine(ImVec2(x, e.y), ImVec2(x, e.y + S(4)), U32(Col::dim, 0.6f));
+            char lb[24];
+            if (stepT >= 1) snprintf(lb, sizeof(lb), "%d:%02d", (int)(t + 0.5f) / 60, (int)(t + 0.5f) % 60);
+            else snprintf(lb, sizeof(lb), "%.*fs", stepT >= 0.1f ? 1 : 2, t);
+            dl->AddText(ImVec2(x + S(3), e.y + S(2)), U32(Col::dim, 0.8f), lb);
+        }
+        dl->PopClipRect();
+        if (hov && !act) {
+            bool nearH = fabsf(mx - xa) < grab || fabsf(mx - xb) < grab;
+            if (nearH) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        }
+        ImGui::Dummy(ImVec2(W, rulerH));
+        Dim("Drag the edges to cut. Click inside to listen from there. Scroll to zoom.");
+        ImGui::Dummy(ImVec2(0, S(4)));
+
+        // ---- start / end / length with fine nudges
+        // ---- start / end / length, with 10 ms nudges (hold to repeat)
+        auto nudger = [&](const char* id, float& v, float lo, float hi) {
+            ImGui::PushID(id);
+            ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+            bool ch = false;
+            if (IconButton("\xEE\x9D\xAB", "l", "10 ms earlier")) { v = Clamp(v - 0.01f, lo, hi); ch = true; }
+            ImGui::SameLine(0, S(6));
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(g_fontBold, 0.0f);
+            ImGui::TextUnformatted(TimeStr(v).c_str());
+            ImGui::PopFont();
+            ImGui::SameLine(0, S(6));
+            if (IconButton("\xEE\x9D\xAC", "r", "10 ms later")) { v = Clamp(v + 0.01f, lo, hi); ch = true; }
+            ImGui::PopItemFlag();
+            ImGui::PopID();
+            if (ch) TrimApply();
+        };
+        const float x0 = ImGui::GetCursorPosX(), colW = S(200);
+        SmallCaps("START");
+        ImGui::SameLine(x0 + colW);
+        SmallCaps("END");
+        ImGui::SameLine(x0 + colW * 2);
+        SmallCaps("LENGTH");
+        nudger("st", g_tr.a, 0.0f, g_tr.b - minLen);
+        ImGui::SameLine(x0 + colW);
+        nudger("en", g_tr.b, g_tr.a + minLen, len);
+        ImGui::SameLine(x0 + colW * 2);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(g_fontBold, 0.0f);
+        ImGui::Text("%.2f s", g_tr.b - g_tr.a);
+        ImGui::PopFont();
+        ImGui::SameLine(0, S(6));
+        ImGui::TextColored(Col::dim, "of %.2f s", len);
+
+        ImGui::Dummy(ImVec2(0, S(8)));
+        // ---- tools
+        const bool previewing = c->previewPos >= 0;
+        if (previewing) { if (AccentButton(I_STOP "  Stop", ImVec2(S(150), 0))) E->StopPreview(); }
+        else if (AccentButton(I_PLAY "  Play trimmed", ImVec2(S(150), 0))) E->PreviewClip(g_tr.c, g_tr.a);
+        ImGui::SameLine(0, S(8));
+        if (GhostButton(I_CUT "  Cut silence")) { TrimSilence(); TrimApply(); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cuts the quiet part at the start and the end");
+        ImGui::SameLine(0, S(8));
+        if (GhostButton(I_REFRESH "  Reset")) { g_tr.a = 0; g_tr.b = len; c->fadeIn = 0; c->fadeOut = 0; TrimApply(); g_tr.v0 = 0; g_tr.v1 = len; }
+        ImGui::SameLine(0, S(8));
+        if (GhostButton(I_SEARCH "  Zoom to cut")) {
+            float pad = (g_tr.b - g_tr.a) * 0.08f + 0.02f;
+            g_tr.v0 = std::max(0.0f, g_tr.a - pad); g_tr.v1 = std::min(len, g_tr.b + pad);
+        }
+        ImGui::SameLine(0, S(8));
+        ImGui::BeginDisabled(g_tr.v0 <= 0 && g_tr.v1 >= len);
+        if (GhostButton("Show all")) { g_tr.v0 = 0; g_tr.v1 = len; }
+        ImGui::EndDisabled();
+        if (!E->CanPreview()) ImGui::TextColored(Col::warn, I_HEADPH "  Pick your headphones in Settings to hear previews.");
+        else Dim("Previews play only in your headphones, never to friends.");
+
+        ImGui::Dummy(ImVec2(0, S(6)));
+        // ---- fades
+        if (BeginGrid("fades", 2)) {
+            float maxF = std::max(0.0f, std::min(5.0f, (g_tr.b - g_tr.a) * 0.5f));
+            ImGui::TableNextColumn();
+            ImGui::TextColored(Col::dim, "Fade in");
+            float fi = c->fadeIn;
+            if (fi == 0) SetNextSliderText("off");
+            if (CoolSlider("##fi", &fi, 0, std::max(maxF, 0.01f), "%.2f s", 1, 0.0f)) c->fadeIn = fi;
+            ImGui::TableNextColumn();
+            ImGui::TextColored(Col::dim, "Fade out");
+            float fo = c->fadeOut;
+            if (fo == 0) SetNextSliderText("off");
+            if (CoolSlider("##fo", &fo, 0, std::max(maxF, 0.01f), "%.2f s", 1, 0.0f)) c->fadeOut = fo;
+            EndGrid();
+        }
+    }
+
+    // ---- footer
+    ImGui::Dummy(ImVec2(0, S(10)));
+    float bw = S(130);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + W - bw * 2 - S(10));
+    if (GhostButton("Cancel", ImVec2(bw, 0))) cancel();
+    ImGui::SameLine(0, S(10));
+    ImGui::BeginDisabled(!c || !c->loaded);
+    if (AccentButton(I_CHECK "  Save", ImVec2(bw, 0))) { TrimApply(); close = true; }
+    ImGui::EndDisabled();
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) cancel();
+    if (close) {
+        E->StopPreview();
+        g_tr.c.reset();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
 void AddSounds() {
     std::vector<wchar_t> buf(32768, 0);
     OPENFILENAMEW ofn = {};
@@ -1900,7 +2320,7 @@ void AddSounds() {
     if (GetOpenFileNameW(&ofn)) {
         std::wstring first = buf.data();
         const wchar_t* q = buf.data() + first.size() + 1;
-        if (!*q) E->AddClip(first);
+        if (!*q) OpenTrimmer(E->AddClip(first));  // one sound: open the trimmer right away
         else for (; *q; q += wcslen(q) + 1) E->AddClip(first + L"\\" + q);
     }
 }
@@ -1909,6 +2329,22 @@ void DrawSoundboard() {
     std::vector<std::shared_ptr<Clip>> clips;
     { LockS l(E->lock); clips = E->clips; }
     PageHeader("Soundboard", "Friends and you both hear these. Press a sound's key again to stop it.");
+#ifdef LOUDMIX_UI_PREVIEW
+    static bool pvLoad = true;  // no engine in the preview: decode here, and open the trimmer when asked
+    if (pvLoad) {
+        pvLoad = false;
+        for (auto& c : clips) {
+            std::vector<float> pcm;
+            if (DecodeAudioFile(c->path, pcm, 120)) { c->pcm.swap(pcm); c->loaded = true; } else c->failed = true;
+        }
+        if (getenv("LOUDMIX_PREVIEW_TRIM") && !clips.empty()) {
+            OpenTrimmer(clips[0]);
+            float ts = (float)atof(getenv("LOUDMIX_PREVIEW_TRIM"));
+            if (ts > 0) clips[0]->trimStart = ts;
+        }
+    }
+#endif
+    DrawTrimmer();
     if (AccentButton(I_ADD "  Add sounds")) AddSounds();
     ImGui::SameLine();
     if (GhostButton(I_STOP "  Stop all")) E->StopAllClips();
@@ -1960,10 +2396,20 @@ void DrawSoundboard() {
             dl->AddText(ImVec2(q.x + S(52), q.y + S(14)), playing ? IM_COL32_WHITE : U32(Col::text), nm.c_str());
             dl->PopClipRect();
             ImGui::PopFont();
-            const char* st = c->failed ? "can't read this file" : (!c->loaded ? "loading..." : (playing ? "playing" : "click to play"));
+            char stb[64];
+            const bool trimmed = c->trimStart > 0 || c->trimEnd > 0;
+            if (c->loaded) {
+                float a = c->trimStart, b = c->trimEnd > 0 ? std::min(c->trimEnd.load(), c->Seconds()) : c->Seconds();
+                snprintf(stb, sizeof(stb), "%s  \xC2\xB7  %.1f s%s", playing ? "playing" : "click to play", std::max(0.0f, b - a), trimmed ? " (trimmed)" : "");
+            }
+            const char* st = c->failed ? "can't read this file" : (!c->loaded ? "loading..." : stb);
             dl->AddText(ImVec2(q.x + S(52), q.y + S(36)), c->failed ? U32(Col::red) : (playing ? IM_COL32(255, 255, 255, 210) : U32(Col::dim)), st);
             if (clicked) E->ToggleClip(c);
-            HotkeyButton("hk", c->hotkey, 1000, c, w - ImGui::GetFrameHeight() - S(6));
+            HotkeyButton("hk", c->hotkey, 1000, c, w - 2 * (ImGui::GetFrameHeight() + S(6)));
+            ImGui::SameLine(0, S(6));
+            ImGui::BeginDisabled(!c->loaded);
+            if (IconButton(I_CUT, "t", "Trim this sound")) OpenTrimmer(c);
+            ImGui::EndDisabled();
             ImGui::SameLine(0, S(6));
             if (IconButton(I_DELETE, "d", "Remove sound")) E->RemoveClip(c);
             CoolSliderA("##v", c->vol, 0, 2, "%.0f%%", 100, 1.0f);
@@ -2312,6 +2758,7 @@ void UiFrame() {
         case PG_MIXER: DrawMixer(); break;
         case PG_STUDIO: DrawStudio(); break;
         case PG_FX: DrawFx(); break;
+        case PG_EARRAPE: DrawEarrape(); break;
         case PG_SOUNDBOARD: DrawSoundboard(); break;
         case PG_HOTKEYS: DrawHotkeys(); break;
         case PG_SETTINGS: DrawSettings(); break;

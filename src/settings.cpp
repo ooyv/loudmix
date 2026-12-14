@@ -71,7 +71,12 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         if (a->removed) continue;
         o << "app=" << ToUtf8(a->exe) << "|" << ToUtf8(a->display) << "|" << a->friends << "|" << a->me << "|" << a->mute << "|" << a->dedicated << "\n";
     }
-    for (auto& c : e.clips) o << "clip=" << ToUtf8(c->path) << "|" << c->vol << "|" << c->hotkey << "\n";
+    for (auto& c : e.clips) {  // path|volume|hotkey|trim start|trim end|fade in|fade out (older versions read the first 3)
+        o << "clip=" << ToUtf8(c->path) << "|" << c->vol << "|" << c->hotkey;
+        if (c->trimStart > 0 || c->trimEnd > 0 || c->fadeIn > 0 || c->fadeOut > 0)
+            o << "|" << c->trimStart << "|" << c->trimEnd << "|" << c->fadeIn << "|" << c->fadeOut;
+        o << "\n";
+    }
     return o.str();
 }
 
@@ -202,6 +207,12 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
                 auto c = e.AddClip(FromUtf8(f[0]));
                 c->vol = F(f[1], 1);
                 c->hotkey = U(f[2]);
+                if (f.size() >= 7) {
+                    c->trimStart = Clamp(F(f[3], 0), 0.0f, 600.0f);
+                    c->trimEnd = Clamp(F(f[4], 0), 0.0f, 600.0f);
+                    c->fadeIn = Clamp(F(f[5], 0), 0.0f, 10.0f);
+                    c->fadeOut = Clamp(F(f[6], 0), 0.0f, 10.0f);
+                }
             }
         }
     }

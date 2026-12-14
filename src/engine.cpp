@@ -271,6 +271,7 @@ bool Engine::Start() {
     tmp_.assign(kMaxBlock * 2, 0);
     mono_.assign(kMaxBlock, 0);
     test_.assign((size_t)kRate * 8, 0.0f);
+    chaos_.Init();  // makes the EARRAPE intro sounds (explosion, air horn, bass drop)
     if (!rnn_) rnn_ = rnnoise_create(nullptr);
     if (p.myVoiceHz > 0) { vfx_.sh.learnedHz = p.myVoiceHz; vfx_.sh.learnedFrames = 400; }  // learned last time
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -358,20 +359,52 @@ void Engine::RemoveClip(const std::shared_ptr<Clip>& c) {
     clips.erase(std::remove(clips.begin(), clips.end(), c), clips.end());
 }
 
+// A playing copy of a clip, limited to its trimmed part. Call with the lock held.
+Engine::Voice Engine::MakeVoice(const std::shared_ptr<Clip>& c, bool preview, float fromSec) {
+    Voice v;
+    v.clip = c;
+    const size_t total = c->pcm.size() / 2;
+    size_t a = (size_t)std::max(0.0, (double)c->trimStart * kRate), b = total;
+    if (c->trimEnd > 0) b = std::min(total, (size_t)((double)c->trimEnd * kRate));
+    a = std::min(a, total);
+    if (b < a + 480) { a = 0; b = total; }  // a broken trim plays the whole sound
+    v.start = a;
+    v.end = b;
+    v.fin = (size_t)(std::max(0.0f, c->fadeIn.load()) * kRate);
+    v.fout = (size_t)(std::max(0.0f, c->fadeOut.load()) * kRate);
+    size_t from = a;
+    if (fromSec >= 0) from = Clamp((size_t)((double)fromSec * kRate), a, b > 480 ? b - 480 : a);
+    v.pf = v.pm = from;
+    v.preview = preview;
+    v.doneF = preview || !friends_;
+    v.doneM = !monitor_;
+    return v;
+}
+
 void Engine::ToggleClip(const std::shared_ptr<Clip>& c) {
     LockX l(lock);
     size_t before = voices_.size();
-    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c; }), voices_.end());
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c && !v.preview; }), voices_.end());
     if (voices_.size() == before && c->loaded && voices_.size() < 32) {
-        Voice v;
-        v.clip = c;
-        v.doneF = !friends_;
-        v.doneM = !monitor_;
-        voices_.push_back(v);
+        voices_.push_back(MakeVoice(c, false));
         c->playing = true;
     } else {
         c->playing = false;
     }
+}
+
+void Engine::PreviewClip(const std::shared_ptr<Clip>& c, float fromSec) {
+    LockX l(lock);
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.preview; }), voices_.end());
+    if (!c->loaded || !monitor_) return;
+    voices_.push_back(MakeVoice(c, true, fromSec));
+    c->previewPos = (float)(voices_.back().pm / (double)kRate);
+}
+
+void Engine::StopPreview() {
+    LockX l(lock);
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.preview; }), voices_.end());
+    for (auto& c : clips) c->previewPos = -1;
 }
 
 void Engine::StopAllClips() {
@@ -823,8 +856,14 @@ void Engine::AudioLoop() {
         RenderMonitor();
         // finished soundboard voices
         voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.doneF && v.doneM; }), voices_.end());
-        for (auto& c : clips) c->playing = false;
-        for (auto& v : voices_) v.clip->playing = true;
+        for (auto& c : clips) {
+            bool pl = false;
+            float pp = -1;
+            for (auto& v : voices_)
+                if (v.clip == c) { if (v.preview) pp = (float)(v.pm / (double)kRate); else pl = true; }
+            c->playing = pl;
+            c->previewPos = pp;
+        }
     }
 }
 
@@ -853,28 +892,25 @@ void Engine::PollHotkeys() {
         for (auto& a : apps) anyOn |= !a->mute;
         for (auto& a : apps) a->mute = anyOn;
     }
-    if (edges_[HK_SB_STOP].Pressed(hk[HK_SB_STOP])) voices_.clear();
+    if (edges_[HK_SB_STOP].Pressed(hk[HK_SB_STOP]))
+        voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return !v.preview; }), voices_.end());
     for (auto& c : clips) {
         if (!c->edge.Pressed(c->hotkey)) continue;
         size_t before = voices_.size();
-        voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c; }), voices_.end());
-        if (voices_.size() == before && c->loaded && voices_.size() < 32) {
-            Voice v;
-            v.clip = c;
-            v.doneF = !friends_;
-            v.doneM = !monitor_;
-            voices_.push_back(v);
-        }
+        voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c && !v.preview; }), voices_.end());
+        if (voices_.size() == before && c->loaded && voices_.size() < 32) voices_.push_back(MakeVoice(c, false));
     }
 }
 
 #ifdef LOUDMIX_TEST_INSTANCE
 // Test copies only. LOUDMIX_TEST_MIC_WAV = a 48 kHz 16-bit mono WAV played in place of the mic (looped),
 // LOUDMIX_TEST_MIC_OUT = file that gets the processed mic as raw float32, LOUDMIX_TEST_VOICE_SCRIPT = "ms=voiceId;...".
+// Script ids "er:N" pick EARRAPE mode N and lock it on, "er:off" unlocks, "sb:N" plays soundboard clip N.
+// LOUDMIX_TEST_FRIENDS_OUT = file that gets the final friends mix as raw float32 stereo.
 static struct TestMic {
     std::vector<float> wav, buf;
     size_t pos = 0;
-    FILE* out = nullptr;
+    FILE* out = nullptr, *fout = nullptr;
     std::vector<std::pair<double, int>> script;
     size_t at = 0;
     double t0 = 0, busy = 0, worst = 0, lastLog = 0;
@@ -894,12 +930,15 @@ static void TestMicInit() {
         Log("test mic: %zu samples", g_tm.wav.size());
     }
     if (const char* f = getenv("LOUDMIX_TEST_MIC_OUT")) g_tm.out = fopen(f, "wb");
+    if (const char* f = getenv("LOUDMIX_TEST_FRIENDS_OUT")) g_tm.fout = fopen(f, "wb");
     if (const char* sc = getenv("LOUDMIX_TEST_VOICE_SCRIPT"))
         for (const char* p = sc; *p;) {
             const char* eq = strchr(p, '='); if (!eq) break;
             const char* semi = strchr(eq, ';');
             std::string id(eq + 1, semi ? semi : eq + 1 + strlen(eq + 1));
-            g_tm.script.push_back({atof(p), vfx::VoiceIndex(id.c_str())});
+            int code = id == "er:off" ? -200 : id.rfind("er:", 0) == 0 ? -100 - atoi(id.c_str() + 3)
+                     : id.rfind("sb:", 0) == 0 ? -300 - atoi(id.c_str() + 3) : vfx::VoiceIndex(id.c_str());
+            g_tm.script.push_back({atof(p), code});
             if (!semi) break;
             p = semi + 1;
         }
@@ -929,6 +968,9 @@ void Engine::CaptureMic() {
                 while (g_tm.at < g_tm.script.size() && ms >= g_tm.script[g_tm.at].first) {
                     int v = g_tm.script[g_tm.at++].second;
                     if (v >= 0) p.voice = v;
+                    else if (v == -200) p.earrapeToggle = false;
+                    else if (v <= -300) { size_t k = (size_t)(-300 - v); if (k < clips.size() && clips[k]->loaded) voices_.push_back(MakeVoice(clips[k], false)); }
+                    else if (v <= -100) { p.earrapeStyle = -100 - v; p.earrapeToggle = true; }
                 }
                 g_tm.buf.resize(2 * chunk);
                 for (int i = 0; i < chunk; i++) {
@@ -993,7 +1035,9 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
         erBass_.LowShelfQ(130.0f, style == ER_CLEAR ? 5.0f : 10.0f, 0.7f);
     }
     const float power = p.earrapePowerDb;
-    const bool erSmart = er && style != ER_DESTROYED;
+    const bool erSmart = er && (style == ER_CLEAR || style == ER_CRUNCHY);
+    const bool chaos = style >= kFirstChaos && style < ER_COUNT;
+    const bool introOk = !p.micMute;
     const float erDrive = DbToLin(power * (style == ER_CLEAR ? 0.35f : 0.7f));
     const float agcAtk = Compressor::Coef(2.0f), agcRel = Compressor::Coef(150.0f), agcMk = DbToLin(22.0f);
 
@@ -1049,6 +1093,7 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
             x = tanhf(x * erDrive);
             x = erLim_.Run(x * 1.05f, 0.98f);
         }
+        if (chaos) x = chaos_.Run(x, style, power, er, introOk);
         m[i] = x;
         pk = std::max(pk, fabsf(x));
         spec[sw++ & (kSpecN - 1)] = x;
@@ -1126,19 +1171,38 @@ void Engine::CaptureApps() {
     }
 }
 
-void Engine::MixClips(float* out, int n, bool fr) {
+// Mixes the playing soundboard voices (previews = only the trimmer's preview voices).
+// Each voice plays its trimmed part; trimmed edges get a 5 ms ramp so they never click.
+void Engine::MixClips(float* out, int n, bool fr, bool previews) {
+    static constexpr size_t kEdge = 240;
     for (auto& v : voices_) {
+        if (v.preview != previews) continue;
         bool& done = fr ? v.doneF : v.doneM;
         if (done) continue;
         size_t& pos = fr ? v.pf : v.pm;
         const Clip* c = v.clip.get();
-        size_t total = c->pcm.size() / 2;
+        const size_t total = c->pcm.size() / 2, end = std::min(v.end, total);
         float g = FaderGain(c->vol);
-        size_t m = std::min<size_t>((size_t)n, total > pos ? total - pos : 0);
+        size_t m = std::min<size_t>((size_t)n, end > pos ? end - pos : 0);
         const float* src = c->pcm.data() + 2 * pos;
-        for (size_t i = 0; i < 2 * m; i++) out[i] += src[i] * g;
+        const size_t fin = std::max(v.fin, v.start > 0 ? kEdge : (size_t)0);
+        const size_t fout = std::max(v.fout, end < total ? kEdge : (size_t)0);
+        const bool edges = (fin && pos < v.start + fin) || (fout && pos + m + fout > end);
+        if (!edges) {
+            for (size_t i = 0; i < 2 * m; i++) out[i] += src[i] * g;
+        } else {
+            for (size_t i = 0; i < m; i++) {
+                size_t at = pos + i;
+                float k = 1.0f;
+                if (fin && at < v.start + fin) k = (float)(at - v.start) / (float)fin;
+                if (fout && at + fout > end) k = std::min(k, (float)(end - at) / (float)fout);
+                k = Clamp(k, 0.0f, 1.0f) * g;
+                out[2 * i] += src[2 * i] * k;
+                out[2 * i + 1] += src[2 * i + 1] * k;
+            }
+        }
         pos += m;
-        if (pos >= total) done = true;
+        if (pos >= end) done = true;
     }
 }
 
@@ -1179,6 +1243,9 @@ void Engine::RenderFriends() {
     GainRamp(mix, n, gMasF_, FaderGain(p.friendsMaster));
     if (er || !p.friendsLimiter) HardClip(mix, n, 1.0f);
     else limF_.Run(mix, n, 0.97f);
+#ifdef LOUDMIX_TEST_INSTANCE
+    if (g_tm.fout) fwrite(mix, sizeof(float), 2 * (size_t)n, g_tm.fout);
+#endif
     float pk = PeakOf(mix, n);
     if (pk > p.friendsLevel) p.friendsLevel = pk;
 
@@ -1217,6 +1284,7 @@ void Engine::RenderMonitor() {
         if (testPos_ >= testLen_) p.testState = TS_IDLE;
     }
     GainRamp(mix, n, gMasM_, FaderGain(p.meMaster));
+    MixClips(mix, n, false, true);  // the trimmer's preview: always audible, whatever the faders say
     if (p.protectEars) limM_.Run(mix, n, 0.5f);  // -6 dBFS ceiling for your own ears
     else HardClip(mix, n, 1.0f);
     float pk = PeakOf(mix, n);

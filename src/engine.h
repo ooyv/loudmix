@@ -3,6 +3,7 @@
 #include "common.h"
 #include "dsp.h"
 #include "voicefx.h"
+#include "earrape.h"
 
 enum HotkeyId {
     HK_PTT, HK_PTM, HK_MUTE_TOGGLE, HK_EARRAPE_HOLD, HK_EARRAPE_TOGGLE, HK_VOICE_CYCLE,
@@ -10,7 +11,6 @@ enum HotkeyId {
 };
 static constexpr int kMaxVoices = 64;  // room in the per-voice tweak tables (vfx::VoiceCount() is 41)
 enum MicMode { MM_ALWAYS, MM_PTT };
-enum EarrapeStyle { ER_CLEAR, ER_CRUNCHY, ER_DESTROYED, ER_COUNT };
 enum TestState { TS_IDLE, TS_RECORDING, TS_PLAYING };
 
 struct EqBandParams {
@@ -76,7 +76,11 @@ struct Clip {
     std::atomic<float> vol{1.0f};
     std::atomic<uint32_t> hotkey{0};
     std::atomic<bool> playing{false};
+    // trim (seconds into the file; trimEnd 0 = to the end) and fades, set in the trimmer
+    std::atomic<float> trimStart{0}, trimEnd{0}, fadeIn{0}, fadeOut{0};
+    std::atomic<float> previewPos{-1};  // seconds, while the trimmer's preview plays (-1 = not playing)
     HotkeyEdge edge;  // audio thread only
+    float Seconds() const { return loaded ? (float)(pcm.size() / 2) / (float)kRate : 0.0f; }
 };
 
 struct DevInfo { std::wstring id, name; bool isDefault = false; };
@@ -151,6 +155,9 @@ public:
     void RemoveClip(const std::shared_ptr<Clip>& c);
     void ToggleClip(const std::shared_ptr<Clip>& c);
     void StopAllClips();
+    void PreviewClip(const std::shared_ptr<Clip>& c, float fromSec);  // plays the trimmed part, from fromSec, to your headphones only
+    void StopPreview();
+    bool CanPreview() const { return monitorOk; }
     void TestRecord();
     void TestPlay();
     void TestStop() { p.testState = TS_IDLE; }
@@ -162,7 +169,12 @@ public:
     std::atomic<uint32_t> specW{0};
 
 private:
-    struct Voice { std::shared_ptr<Clip> clip; size_t pf = 0, pm = 0; bool doneF = false, doneM = false; };
+    struct Voice {
+        std::shared_ptr<Clip> clip;
+        size_t pf = 0, pm = 0, start = 0, end = 0, fin = 0, fout = 0;  // frames
+        bool doneF = false, doneM = false, preview = false;
+    };
+    Voice MakeVoice(const std::shared_ptr<Clip>& c, bool preview, float fromSec = -1);
 
     HANDLE audioThread_ = nullptr, houseThread_ = nullptr, volThread_ = nullptr, wake_ = nullptr, quit_ = nullptr;
     std::atomic<bool> running_{false};
@@ -188,6 +200,7 @@ private:
     Biquad erHp_, erPres_, erBass_;
     MonoLimiter erLim_;
     int erStyle_ = -1;
+    er::Chaos chaos_;
     struct DenoiseState* rnn_ = nullptr;
     float rnIn_[480] = {}, rnOut_[480] = {}, rnTmp_[480] = {};
     int rnPos_ = 0;
@@ -217,7 +230,7 @@ private:
     void ProcessMicBlock(const float* in, int n, bool silent);
     void RenderFriends();
     void RenderMonitor();
-    void MixClips(float* out, int n, bool friends);
+    void MixClips(float* out, int n, bool friends, bool previews = false);
     void OpenDevices();
     void UpdateApps(bool fullScan);
     void LoadClips();

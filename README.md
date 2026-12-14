@@ -88,12 +88,14 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🔊 Earrape, three ways</h3>
-      Hold a button or hotkey to blast, or lock it on.
+      <h3>🔊 Earrape, nine ways</h3>
+      Its own page. Hold a button or hotkey to blast, or lock it on.
       <ul>
         <li><b>Clear</b>: brutally loud, but people can still understand your words</li>
         <li><b>Crunchy</b>: dirtier and heavier</li>
         <li><b>Destroyed</b>: maximum chaos</li>
+        <li><b>Nuke</b>, <b>Air horn</b> and <b>Bass drop</b> open with a giant explosion, a stadium air horn or an 808 drop</li>
+        <li><b>Deep fried</b>, <b>Glitch</b> and <b>Doom echo</b>: crushed, stuttering, or buried in a wall of echo</li>
       </ul>
     </td>
   </tr>
@@ -124,7 +126,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       <h3>⚡ Light and self-updating</h3>
       <ul>
         <li>One small exe (under 3 MB): under 1% CPU, about 70 MB RAM</li>
-        <li>Soundboard with hotkeys</li>
+        <li>Soundboard with hotkeys, and a trimmer: cut the silence, drag the edges, add fades</li>
         <li>5 color themes and a system tray icon</li>
         <li>Updates itself in one click and keeps your settings</li>
         <li>Each update is checked against its SHA-256 fingerprint</li>
