@@ -16,51 +16,11 @@ static std::vector<VoiceDef> Build() {
     VoiceDef* v;
     add("normal", "Normal", "Your own voice", "\xEE\x9C\xA0", -1);
 
-    // ---------------------------------------------------------------- girls
-    v = &add("girl", "Girl", "A natural young woman", "\xE2\x99\x80", VC_GIRLS);
+    // ---------------------------------------------------------------- people: one girl, one man
+    v = &add("girl", "Girl", "A natural young woman", "\xE2\x99\x80", VC_PEOPLE);
     v->hz = 215; v->tract = 1.17f; v->breath = 0.05f; v->highDb = 1.5f;
-    v = &add("teen-girl", "Teen Girl", "Bright and lively", "\xE2\x9D\x80", VC_GIRLS);
-    v->hz = 245; v->tract = 1.20f; v->breath = 0.06f; v->peakHz = 3200; v->peakDb = 2; v->peakQ = 0.8f;
-    v = &add("soft-girl", "Soft Girl", "Gentle and breathy", "\xE2\x9C\xBF", VC_GIRLS);
-    v->hz = 220; v->tract = 1.17f; v->breath = 0.16f; v->lp = 9000; v->lowDb = -1.5f;
-    v = &add("cute-girl", "Cute Girl", "Sweet with a little sparkle", "\xE2\x99\xA5", VC_GIRLS);
-    v->hz = 285; v->tract = 1.23f; v->breath = 0.06f; v->vibHz = 5.5f; v->vibCents = 12; v->highDb = 2.5f; v->gainDb = 0.6f;
-    v = &add("woman", "Woman", "Calm and grown-up", "\xE2\x99\x95", VC_GIRLS);
-    v->hz = 190; v->tract = 1.14f; v->breath = 0.03f; v->lowDb = 1;
-    v = &add("little-girl", "Little Girl", "A young girl, around 8", "\xE2\x9C\xA7", VC_GIRLS);
-    v->hz = 300; v->tract = 1.32f; v->breath = 0.04f; v->gainDb = 0.7f;
-    v = &add("diva", "Diva", "Pop singer with auto-tune", "\xE2\x99\xAB", VC_GIRLS);
-    v->hz = 230; v->tract = 1.17f; v->tune = 0.75f; v->reverb = 0.2f; v->roomSize = 0.7f; v->highDb = 2; v->gainDb = -0.8f;
-
-    // ---------------------------------------------------------------- anime
-    v = &add("anime-girl", "Anime Girl", "High, clear and bright", "\xE2\x98\x85", VC_ANIME);
-    v->hz = 300; v->tract = 1.25f; v->breath = 0.04f; v->peakHz = 2800; v->peakDb = 3; v->peakQ = 0.9f; v->highDb = 2;
-    v = &add("kawaii", "Kawaii", "Super cute and bubbly", "\xE2\x99\xA1", VC_ANIME);
-    v->hz = 350; v->tract = 1.30f; v->vibHz = 6; v->vibCents = 18; v->peakHz = 3000; v->peakDb = 3; v->highDb = 3;
-    v = &add("magical-girl", "Magical Girl", "Sparkly with a dreamy shine", "\xE2\x9C\xA6", VC_ANIME);
-    v->hz = 320; v->tract = 1.26f; v->chorus = 0.25f; v->reverb = 0.22f; v->roomSize = 0.75f; v->highDb = 3; v->gainDb = 0.1f;
-    v = &add("anime-boy", "Anime Boy", "Young shonen hero", "\xE2\x9A\xA1", VC_ANIME);
-    v->hz = 225; v->tract = 1.12f; v->peakHz = 2500; v->peakDb = 2.5f; v->peakQ = 0.9f;
-    v = &add("chibi", "Chibi", "Tiny, squeaky and adorable", "\xE2\x98\xBA", VC_ANIME);
-    v->hz = 420; v->tract = 1.42f; v->highDb = 2; v->gainDb = 0.6f;
-    v = &add("idol", "Idol", "Stage idol, tuned and shiny", "\xE2\x99\xAA", VC_ANIME);
-    v->hz = 310; v->tract = 1.24f; v->tune = 0.85f; v->chorus = 0.15f; v->reverb = 0.2f; v->roomSize = 0.7f; v->highDb = 2.5f;
-
-    // ---------------------------------------------------------------- guys and kids
-    v = &add("deep", "Deep Voice", "Low and smooth", "\xE2\x99\x82", VC_GUYS);
-    v->hz = 82; v->tract = 0.92f; v->lowDb = 2.5f;
-    v = &add("narrator", "Trailer Voice", "\"In a world...\" movie trailer", "\xE2\x9C\xAA", VC_GUYS);
-    v->hz = 75; v->tract = 0.88f; v->lowDb = 4; v->peakHz = 2500; v->peakDb = 2; v->reverb = 0.12f; v->roomSize = 0.85f; v->gainDb = -2.0f;
-    v = &add("giant", "Giant", "Huge and booming", "\xE2\x9B\xB0", VC_GUYS);
-    v->hz = 58; v->tract = 0.74f; v->lowDb = 3; v->reverb = 0.22f; v->roomSize = 0.9f; v->gainDb = -1.7f;
-    v = &add("old-man", "Old Man", "Shaky and worn", "\xE2\x8C\x9B", VC_GUYS);
-    v->hz = 112; v->tract = 0.98f; v->vibHz = 5.2f; v->vibCents = 28; v->jitter = 18; v->breath = 0.1f; v->lp = 7000;
-    v = &add("man", "Man", "An adult man's voice", "\xE2\x99\x9A", VC_GUYS);
-    v->hz = 118; v->tract = 1.0f;
-    v = &add("kid", "Kid", "A young boy", "\xE2\x9A\xBD", VC_GUYS);
-    v->hz = 255; v->tract = 1.30f;
-    v = &add("baby", "Baby", "A tiny toddler", "\xE2\x98\xBB", VC_GUYS);
-    v->hz = 380; v->tract = 1.50f; v->gainDb = 0.9f;
+    v = &add("man", "Man", "A deep, grown man", "\xE2\x99\x82", VC_PEOPLE);
+    v->hz = 98; v->tract = 0.94f; v->lowDb = 2;
 
     // ---------------------------------------------------------------- robots and radio
     v = &add("robot", "Robot", "Flat metal monotone", "\xEE\xA6\x9A", VC_ROBOTS);
@@ -119,8 +79,19 @@ int VoiceIndex(const char* id) {
     for (int i = 0; i < VoiceCount(); i++) if (!strcmp(Voices()[i].id, id)) return i;
     return -1;
 }
+int SavedVoiceIndex(const char* id) {
+    int i = VoiceIndex(id);
+    if (i >= 0 || !id) return i;
+    // 1.6.0 had more girl and guy voices: they now map to the one Girl and the one Man
+    static const char* girls[] = {"teen-girl", "soft-girl", "cute-girl", "woman", "little-girl", "diva", "anime-girl",
+                                  "kawaii", "magical-girl", "chibi", "idol"};
+    static const char* guys[] = {"deep", "narrator", "giant", "old-man", "anime-boy", "kid", "baby"};
+    for (const char* g : girls) if (!strcmp(g, id)) return VoiceIndex("girl");
+    for (const char* g : guys) if (!strcmp(g, id)) return VoiceIndex("man");
+    return -1;
+}
 const char* CategoryName(int cat) {
-    static const char* n[VC_COUNT] = {"Girls", "Anime", "Guys & kids", "Robots & radio", "Creatures", "Fun & places"};
+    static const char* n[VC_COUNT] = {"Girl & man", "Robots & radio", "Creatures", "Fun & places"};
     return cat >= 0 && cat < VC_COUNT ? n[cat] : "";
 }
 

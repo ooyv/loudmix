@@ -92,7 +92,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "micMode") p.micMode = I(v, 0);
         else if (k == "voice") {
             static const char* legacy[] = {"normal", "chipmunk", "demon", "robot", "radio"};  // up to 1.5: a number
-            int idx = vfx::VoiceIndex(v.c_str());
+            int idx = vfx::SavedVoiceIndex(v.c_str());
             if (idx < 0 && !v.empty() && isdigit((unsigned char)v[0])) idx = vfx::VoiceIndex(legacy[std::max(0, std::min(I(v, 0), 4))]);
             p.voice = std::max(0, std::min(idx, kMaxVoices - 1));
         }
@@ -102,7 +102,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
             while (a <= v.size()) {
                 size_t b = v.find(',', a);
                 if (b == std::string::npos) b = v.size();
-                int idx = vfx::VoiceIndex(v.substr(a, b - a).c_str());
+                int idx = vfx::SavedVoiceIndex(v.substr(a, b - a).c_str());
                 if (idx > 0 && idx < kMaxVoices) fm |= 1ull << idx;
                 a = b + 1;
             }

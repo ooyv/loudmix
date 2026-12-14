@@ -471,7 +471,7 @@ private:
 };
 
 // ------------------------------------------------------------------ voice definitions
-enum VoiceCat { VC_GIRLS, VC_ANIME, VC_GUYS, VC_ROBOTS, VC_CREATURES, VC_FUN, VC_COUNT };
+enum VoiceCat { VC_PEOPLE, VC_ROBOTS, VC_CREATURES, VC_FUN, VC_COUNT };
 
 struct VoiceDef {
     const char* id;
@@ -507,6 +507,7 @@ inline float VoiceRatio(const VoiceDef& v, float userHz, float strength, float p
 }
 int VoiceCount();
 int VoiceIndex(const char* id);  // -1 if unknown
+int SavedVoiceIndex(const char* id);  // also maps voices that older versions had (-1 if unknown)
 const char* CategoryName(int cat);
 
 // ------------------------------------------------------------------ the whole voice chain

@@ -99,10 +99,10 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>🎭 Voice changer: 40 voices</h3>
-      Girls, Anime, Guys &amp; kids, Robots &amp; radio, Creatures, and Fun &amp; places.
+      <h3>🎭 Voice changer: 22 voices</h3>
+      Girl, Man, plus robots and radio, creatures, and fun voices like Chipmunk, Underwater and Cave.
       <ul>
-        <li>Learns your normal pitch, so the girl and anime voices sound right from a deep voice too</li>
+        <li>Learns your normal pitch, so Girl sounds right from a deep voice and Man from a high one</li>
         <li>Shifts both pitch and throat size (formants), with about 30 ms of delay</li>
         <li>Fine-tune strength, pitch and throat size for each voice</li>
         <li>Star your favorites, then cycle through them with a hotkey</li>

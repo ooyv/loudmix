@@ -1042,8 +1042,13 @@ static float g_inSm = 0, g_outSm = 0;
 static double g_lastTalk = -10;
 
 static ImVec4 CatCol(int cat) {
-    static const uint32_t c[vfx::VC_COUNT] = {0xFF5FA2, 0xA472FF, 0x4F8BFF, 0x22C7E0, 0xFF5B4F, 0xFFB020};
+    static const uint32_t c[vfx::VC_COUNT] = {0xFF5FA2, 0x22C7E0, 0xFF5B4F, 0xFFB020};
     return cat >= 0 && cat < vfx::VC_COUNT ? HexCol(c[cat]) : Acc1();
+}
+static ImVec4 VoiceCol(int i) {  // the man gets blue, everyone else their category's color
+    const vfx::VoiceDef& v = vfx::Voices()[i];
+    if (i == 0) return Acc1();
+    return strcmp(v.id, "man") == 0 ? HexCol(0x4F8BFF) : CatCol(v.cat);
 }
 static int NumVoices() { return std::min(vfx::VoiceCount(), kMaxVoices); }
 static int CurVoice() { return std::max(0, std::min(E->p.voice.load(), NumVoices() - 1)); }
@@ -1089,7 +1094,7 @@ static void PitchMap(float w) {
     auto X = [&](float hz) { return q.x + w * Clamp(logf(hz / lo) / logf(hi / lo), 0.0f, 1.0f); };
     // zones
     struct Z { float a, b; const char* n; uint32_t c; } zones[] = {
-        {55, 100, "Deep", 0x3B6FE0}, {100, 160, "Man", 0x4F8BFF}, {160, 255, "Woman", 0xFF5FA2}, {255, 520, "Kid / anime", 0xA472FF}};
+        {55, 100, "Deep", 0x3B6FE0}, {100, 160, "Man", 0x4F8BFF}, {160, 255, "Woman", 0xFF5FA2}, {255, 520, "High", 0xA472FF}};
     for (auto& z : zones) {
         dl->AddRectFilled(ImVec2(X(z.a) + S(1), top), ImVec2(X(z.b) - S(1), top + bh), U32(HexCol(z.c), 0.35f), S(4));
         ImVec2 ts = ImGui::CalcTextSize(z.n);
@@ -1132,7 +1137,7 @@ void DrawVoiceHero() {
     Params& p = E->p;
     const int cur = CurVoice();
     const vfx::VoiceDef& v = vfx::Voices()[cur];
-    const ImVec4 cc = cur == 0 ? Acc1() : CatCol(v.cat);
+    const ImVec4 cc = VoiceCol(cur);
     const float base = ImGui::GetStyle().FontSizeBase;
     CardBegin("##vhero", nullptr);
     float avail = ImGui::GetContentRegionAvail().x;
@@ -1256,7 +1261,7 @@ static void VoiceTile(int i, float w, float h) {
     bool clicked = ImGui::InvisibleButton("t", ImVec2(w, h));
     bool hov = ImGui::IsItemHovered(), sel = CurVoice() == i;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec4 cc = i == 0 ? Acc1() : CatCol(v.cat);
+    ImVec4 cc = VoiceCol(i);
     if (sel) {
         int v0 = dl->VtxBuffer.Size;
         dl->AddRectFilled(q, e, IM_COL32_WHITE, S(14));
@@ -1366,14 +1371,14 @@ void DrawVoiceList() {
         }
     }
     ImGui::Dummy(ImVec2(0, S(6)));
-    Dim("Voices adapt to your own voice, so the girl voices sound right from a deep voice too. Hotkey %s cycles your favorites.",
+    Dim("Voices adapt to your own voice, so Girl sounds right from a deep voice too. Hotkey %s cycles your favorites.",
         HotkeyName(E->hk[HK_VOICE_CYCLE]).c_str());
     CardEnd();
 }
 
 void DrawFx() {
     Params& p = E->p;
-    PageHeader("Voice FX", "40 voices that adapt to your own voice, the EARRAPE button, and how your mic opens.");
+    PageHeader("Voice FX", "Voices that adapt to your own voice, the EARRAPE button, and how your mic opens.");
 
     DrawVoiceHero();
     ImGui::Dummy(ImVec2(0, S(4)));
