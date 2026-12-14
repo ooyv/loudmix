@@ -1036,44 +1036,348 @@ void DrawStudio() {
 }
 
 // ================================================================== VOICE FX
+static int g_voiceCat = -1;  // -1 all, -2 favorites, else a vfx::VoiceCat
+static char g_voiceSearch[64] = "";
+static float g_inSm = 0, g_outSm = 0;
+static double g_lastTalk = -10;
+
+static ImVec4 CatCol(int cat) {
+    static const uint32_t c[vfx::VC_COUNT] = {0xFF5FA2, 0xA472FF, 0x4F8BFF, 0x22C7E0, 0xFF5B4F, 0xFFB020};
+    return cat >= 0 && cat < vfx::VC_COUNT ? HexCol(c[cat]) : Acc1();
+}
+static int NumVoices() { return std::min(vfx::VoiceCount(), kMaxVoices); }
+static int CurVoice() { return std::max(0, std::min(E->p.voice.load(), NumVoices() - 1)); }
+static bool VoiceFav(int i) { return i > 0 && ((E->p.voiceFavs.load() >> i) & 1); }
+static void ToggleVoiceFav(int i) { if (i > 0) E->p.voiceFavs = E->p.voiceFavs.load() ^ (1ull << i); }
+static int VoiceFavCount() { int n = 0; for (int i = 1; i < NumVoices(); i++) n += VoiceFav(i); return n; }
+
+// draws text cut to maxW with "..." (true if it had to be cut)
+static bool TextFit(ImDrawList* dl, ImVec2 pos, ImU32 col, const char* s, float maxW) {
+    if (ImGui::CalcTextSize(s).x <= maxW) { dl->AddText(pos, col, s); return false; }
+    float dots = ImGui::CalcTextSize("...").x;
+    const char* end = s + strlen(s);
+    while (end > s && ImGui::CalcTextSize(s, end).x + dots > maxW) end--;
+    while (end > s && end[-1] == ' ') end--;
+    std::string t(s, end);
+    t += "...";
+    dl->AddText(pos, col, t.c_str());
+    return true;
+}
+
+// a pill that moves to the next line when the row is full
+static bool WrapPill(const char* label, bool active, int count, bool first) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s   %d", label, count);
+    ImGui::PushFont(g_fontBold, 0.0f);
+    float w = ImGui::CalcTextSize(buf).x + S(28);
+    ImGui::PopFont();
+    if (!first) {
+        ImGui::SameLine(0, S(6));
+        if (ImGui::GetCursorPosX() + w > RightX()) ImGui::NewLine();
+    }
+    return Pill(label, active, count);
+}
+
+// log-scale pitch ruler: where your voice is and where the voice takes it
+static void PitchMap(float w) {
+    Params& p = E->p;
+    const int cur = CurVoice();
+    const vfx::VoiceDef& v = vfx::Voices()[cur];
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 q = ImGui::GetCursorScreenPos();
+    const float lo = 55, hi = 520, top = q.y + S(26), bh = S(8);
+    auto X = [&](float hz) { return q.x + w * Clamp(logf(hz / lo) / logf(hi / lo), 0.0f, 1.0f); };
+    // zones
+    struct Z { float a, b; const char* n; uint32_t c; } zones[] = {
+        {55, 100, "Deep", 0x3B6FE0}, {100, 160, "Man", 0x4F8BFF}, {160, 255, "Woman", 0xFF5FA2}, {255, 520, "Kid / anime", 0xA472FF}};
+    for (auto& z : zones) {
+        dl->AddRectFilled(ImVec2(X(z.a) + S(1), top), ImVec2(X(z.b) - S(1), top + bh), U32(HexCol(z.c), 0.35f), S(4));
+        ImVec2 ts = ImGui::CalcTextSize(z.n);
+        dl->AddText(ImVec2((X(z.a) + X(z.b) - ts.x) * 0.5f, top + bh + S(5)), U32(Col::dim), z.n);
+    }
+    // live values (held briefly after you stop talking), else your usual pitch and where this voice puts it
+    double now = ImGui::GetTime();
+    float in = p.voiceInHz, out = p.voiceOutHz, learned = p.myVoiceHz;
+    float usual = learned > 0 ? learned : 120.0f;
+    bool talking = in > 0;
+    if (talking) g_lastTalk = now;
+    float expectIn = usual, expectOut = cur == 0 ? 0.0f : (v.monoHz > 0 ? v.monoHz :
+        usual * vfx::VoiceRatio(v, usual, p.vStrength[cur], p.vPitch[cur], p.pitchSemis));
+    bool live = now - g_lastTalk < 0.6;
+    float tIn = talking ? in : expectIn, tOut = talking ? (out > 0 ? out : 0.0f) : expectOut;
+    if (g_inSm <= 0) g_inSm = tIn;
+    g_inSm += (tIn - g_inSm) * 0.25f;
+    if (tOut > 0) { if (g_outSm <= 0) g_outSm = tOut; g_outSm += (tOut - g_outSm) * 0.25f; } else g_outSm = 0;
+    ImGui::PushFont(g_fontBold, 0.0f);
+    char buf[48];
+    if (g_outSm > 0 && fabsf(X(g_outSm) - X(g_inSm)) > S(2)) {
+        float x = X(g_outSm);
+        dl->AddLine(ImVec2(X(g_inSm), top + bh * 0.5f), ImVec2(x, top + bh * 0.5f), U32(Acc1(), 0.8f), S(2));
+        dl->AddCircleFilled(ImVec2(x, top + bh * 0.5f), S(7), U32(Acc1()));
+        snprintf(buf, sizeof(buf), "%.0f Hz", g_outSm);
+        ImVec2 ts = ImGui::CalcTextSize(buf);
+        dl->AddText(ImVec2(Clamp(x - ts.x * 0.5f, q.x, q.x + w - ts.x), q.y), U32(Acc1()), buf);
+    }
+    float xi = X(g_inSm);
+    dl->AddCircleFilled(ImVec2(xi, top + bh * 0.5f), S(6), U32(Col::card));
+    dl->AddCircle(ImVec2(xi, top + bh * 0.5f), S(6), live ? IM_COL32_WHITE : U32(Col::dim), 0, S(2));
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(w, S(26) + bh + S(5) + ImGui::GetTextLineHeight()));
+    if (live) Dim("Live: you %.0f Hz%s", g_inSm, g_outSm > 0 ? "  \xE2\x86\x92  voice above" : "");
+    else if (learned > 0) Dim("Your normal voice: about %.0f Hz. Voices are tuned to it.", learned);
+    else Dim("Talk for a few seconds and Loudmix learns your voice.");
+}
+
+void DrawVoiceHero() {
+    Params& p = E->p;
+    const int cur = CurVoice();
+    const vfx::VoiceDef& v = vfx::Voices()[cur];
+    const ImVec4 cc = cur == 0 ? Acc1() : CatCol(v.cat);
+    const float base = ImGui::GetStyle().FontSizeBase;
+    CardBegin("##vhero", nullptr);
+    float avail = ImGui::GetContentRegionAvail().x;
+    bool wide = avail > S(720);
+    float gap = S(24), leftW = wide ? Clamp(avail * 0.42f, S(300), S(470)) : avail;
+
+    // ---- left: who you sound like
+    ImGui::BeginGroup();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 q = ImGui::GetCursorScreenPos();
+    static float rightH = 0;  // last frame's height of the right column: the card grows to match it
+    float hh = wide ? Clamp(rightH - ImGui::GetFrameHeight() * 2 - ImGui::GetStyle().ItemSpacing.y * 3, S(176), S(320)) : S(176);
+    ImVec2 e(q.x + leftW, q.y + hh);
+    int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(q, e, IM_COL32_WHITE, S(18));
+    ImVec4 g1 = cur == 0 ? Col::card2 : Lerp4(cc, ImVec4(0, 0, 0, 1), 0.08f), g2 = cur == 0 ? Col::bg : Lerp4(cc, Acc2(), 0.55f);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(g1), U32(Lerp4(g2, ImVec4(0, 0, 0, 1), 0.25f)));
+    dl->PushClipRect(q, e, true);
+    ImGui::PushFont(g_fontBold, base * 6.0f);
+    ImVec2 bs = ImGui::CalcTextSize(v.icon);
+    dl->AddText(ImVec2(e.x - bs.x - S(14), q.y + (hh - bs.y) * 0.5f + S(6)), IM_COL32(255, 255, 255, cur == 0 ? 22 : 70), v.icon);
+    ImGui::PopFont();
+    ImGui::PushFont(g_fontBold, base * 0.82f);
+    dl->AddText(ImVec2(q.x + S(22), q.y + S(18)), IM_COL32(255, 255, 255, 190), cur == 0 ? "VOICE CHANGER IS OFF" : "YOU SOUND LIKE");
+    ImGui::PopFont();
+    ImGui::PushFont(g_fontBig, base * 2.1f);
+    dl->AddText(ImVec2(q.x + S(20), q.y + S(36)), IM_COL32_WHITE, cur == 0 ? "Your own voice" : v.name);
+    ImGui::PopFont();
+    dl->AddText(nullptr, 0.0f, ImVec2(q.x + S(22), q.y + S(94)), IM_COL32(255, 255, 255, 215),
+                cur == 0 ? "Pick any voice below - it starts instantly. Click it again to turn it off." : v.desc, nullptr, leftW * 0.62f);
+    if (cur > 0) {
+        const char* cn = vfx::CategoryName(v.cat);
+        ImGui::PushFont(g_fontBold, base * 0.85f);
+        ImVec2 ts = ImGui::CalcTextSize(cn);
+        ImVec2 c0(q.x + S(22), e.y - S(22) - ts.y - S(8));
+        dl->AddRectFilled(c0, ImVec2(c0.x + ts.x + S(20), c0.y + ts.y + S(8)), IM_COL32(0, 0, 0, 70), S(20));
+        dl->AddText(ImVec2(c0.x + S(10), c0.y + S(4)), IM_COL32_WHITE, cn);
+        ImGui::PopFont();
+        // live level bars next to the chip
+        static float lv[7] = {};
+        float lvl = Clamp(sqrtf(std::max(0.0f, E->p.micLevel.load())) * 1.6f, 0.0f, 1.0f);
+        float t = (float)ImGui::GetTime(), bx = c0.x + ts.x + S(34), by = c0.y + (ts.y + S(8)) * 0.5f;
+        for (int k = 0; k < 7; k++) {
+            float target = lvl * (0.45f + 0.55f * fabsf(sinf(t * (5.0f + k * 1.7f) + k * 1.3f)));
+            lv[k] += (target - lv[k]) * 0.35f;
+            float bhh = S(3) + lv[k] * S(26);
+            dl->AddRectFilled(ImVec2(bx + k * S(7), by - bhh * 0.5f), ImVec2(bx + k * S(7) + S(4), by + bhh * 0.5f), IM_COL32(255, 255, 255, 170), S(2));
+        }
+    }
+    dl->PopClipRect();
+    ImGui::Dummy(ImVec2(leftW, hh));
+    // actions under the card
+    float bw = (leftW - S(8)) / 2;
+    ImGui::BeginDisabled(cur == 0);
+    bool fav = VoiceFav(cur);
+    if (fav ? AccentButton(I_STARFILL "  Favorite", ImVec2(bw, 0)) : GhostButton(I_STAR "  Add to favorites", ImVec2(bw, 0))) ToggleVoiceFav(cur);
+    ImGui::SameLine(0, S(8));
+    if (GhostButton(I_MIC "  Turn off", ImVec2(bw, 0))) p.voice = 0;
+    ImGui::EndDisabled();
+    ImGui::AlignTextToFramePadding();
+    bool hear = p.micMe > 0.001f;
+    if (ToggleSwitch("##hearme", &hear)) p.micMe = hear ? 1.0f : 0.0f;
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Hear myself");
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(Col::dim, "(in your headphones)");
+    ImGui::EndGroup();
+
+    // ---- right: tune it + pitch map
+    if (wide) ImGui::SameLine(0, gap);
+    else ImGui::Dummy(ImVec2(0, S(6)));
+    ImGui::BeginGroup();
+    float rw = wide ? avail - leftW - gap : avail;
+    ImGui::PushItemWidth(rw);
+    SmallCaps("TUNE THIS VOICE");
+    ImGui::BeginDisabled(cur == 0);
+    ImGui::PushID(cur);
+    ImGui::TextColored(Col::dim, "Strength");
+    CoolSliderA("##vs", p.vStrength[cur], 0, 1.5f, "%.0f%%", 100, 1.0f, -1, rw);
+    ImGui::TextColored(Col::dim, "Pitch");
+    CoolSliderA("##vp", p.vPitch[cur], -12, 12, "%+.1f st", 1, 0.0f, -1, rw);
+    ImGui::TextColored(Col::dim, "Throat size");
+    SetNextSliderText(p.vThroat[cur] > 0.02f ? "smaller" : p.vThroat[cur] < -0.02f ? "bigger" : "normal");
+    CoolSliderA("##vt", p.vThroat[cur], -1, 1, "%+.0f%%", 100, 0.0f, -1, rw);
+    ImGui::PopID();
+    ImGui::EndDisabled();
+    ImGui::Dummy(ImVec2(0, S(2)));
+    SmallCaps("YOUR PITCH");
+    PitchMap(rw);
+    // test: record what friends hear and play it back
+    int ts = p.testState;
+    float tb = (rw - S(8)) / 2;
+    if (ts == TS_RECORDING) {
+        ImGui::PushStyleColor(ImGuiCol_Button, Col::red);
+        if (ImGui::Button(I_STOP "  Stop recording", ImVec2(tb, 0))) E->TestPlay();
+        ImGui::PopStyleColor();
+    } else if (GhostButton(I_RECORD "  Record 8 s", ImVec2(tb, 0))) {
+        E->TestRecord();
+    }
+    ImGui::SameLine(0, S(8));
+    if (ts == TS_PLAYING) {
+        if (GhostButton(I_STOP "  Stop", ImVec2(tb, 0))) E->TestStop();
+    } else {
+        ImGui::BeginDisabled(ts == TS_RECORDING);
+        if (GhostButton(I_PLAY "  Play back", ImVec2(tb, 0))) E->TestPlay();
+        ImGui::EndDisabled();
+    }
+    ImGui::PopItemWidth();
+    ImGui::EndGroup();
+    rightH = ImGui::GetItemRectSize().y;
+    CardEnd();
+}
+
+static void VoiceTile(int i, float w, float h) {
+    Params& p = E->p;
+    const vfx::VoiceDef& v = vfx::Voices()[i];
+    ImGui::PushID(i);
+    ImVec2 q = ImGui::GetCursorScreenPos(), e(q.x + w, q.y + h);
+    bool clicked = ImGui::InvisibleButton("t", ImVec2(w, h));
+    bool hov = ImGui::IsItemHovered(), sel = CurVoice() == i;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec4 cc = i == 0 ? Acc1() : CatCol(v.cat);
+    if (sel) {
+        int v0 = dl->VtxBuffer.Size;
+        dl->AddRectFilled(q, e, IM_COL32_WHITE, S(14));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(cc), U32(Lerp4(cc, Acc2(), 0.6f)));
+    } else {
+        dl->AddRectFilled(q, e, U32(hov ? Col::card2 : Col::bg), S(14));
+        if (hov) dl->AddRect(q, e, U32(cc, 0.6f), S(14), S(1.5f));
+    }
+    float r = S(20);
+    ImVec2 c(q.x + S(12) + r, q.y + h * 0.5f);
+    dl->AddCircleFilled(c, r, sel ? IM_COL32(255, 255, 255, 60) : U32(cc, hov ? 0.26f : 0.16f));
+    ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 1.25f);
+    ImVec2 is = ImGui::CalcTextSize(v.icon);
+    dl->AddText(ImVec2(c.x - is.x * 0.5f, c.y - is.y * 0.5f), sel ? IM_COL32_WHITE : U32(cc), v.icon);
+    ImGui::PopFont();
+    float tx = c.x + r + S(12), tw = e.x - S(26) - tx;
+    ImGui::PushFont(g_fontBold, 0.0f);
+    float lh = ImGui::GetTextLineHeight();
+    TextFit(dl, ImVec2(tx, c.y - lh - S(1)), sel ? IM_COL32_WHITE : U32(Col::text), v.name, tw);
+    ImGui::PopFont();
+    bool cut = TextFit(dl, ImVec2(tx, c.y + S(2)), sel ? IM_COL32(255, 255, 255, 215) : U32(Col::dim), v.desc, tw);
+    // favorite star (top right): click it to toggle, click anywhere else to pick the voice
+    bool fav = VoiceFav(i);
+    ImVec2 s0(e.x - S(30), q.y + S(4)), s1(e.x - S(4), q.y + S(30));
+    bool overStar = i > 0 && ImGui::IsMouseHoveringRect(s0, s1);
+    if (i > 0 && (fav || hov)) {
+        ImU32 col = fav ? (sel ? IM_COL32_WHITE : U32(Col::warn)) : (overStar ? U32(Col::text) : U32(Col::dim, 0.7f));
+        dl->AddText(ImVec2(s0.x + S(5), s0.y + S(2)), col, fav ? I_STARFILL : I_STAR);
+    }
+    if (overStar && hov) ImGui::SetTooltip(fav ? "Remove from favorites" : "Add to favorites (the voice hotkey cycles them)");
+    else if (hov && cut) ImGui::SetTooltip("%s", v.desc);
+    if (clicked) {
+        if (overStar) ToggleVoiceFav(i);
+        else p.voice = (sel && i > 0) ? 0 : i;  // clicking the active voice again turns it off
+    }
+    ImGui::PopID();
+}
+
+static void VoiceGrid(const std::vector<int>& ids) {
+    float avail = ImGui::GetContentRegionAvail().x, sp = S(10);
+    int cols = std::max(1, (int)((avail + sp) / (S(205) + sp)));
+    float tw = (avail - sp * (cols - 1)) / cols, th = S(66);
+    for (size_t k = 0; k < ids.size(); k++) {
+        if (k % cols) ImGui::SameLine(0, sp);
+        VoiceTile(ids[k], tw, th);
+    }
+}
+
+void DrawVoiceList() {
+    const int n = NumVoices();
+    CardBegin("##vlist", nullptr);
+    int counts[vfx::VC_COUNT] = {};
+    for (int i = 1; i < n; i++) counts[vfx::Voices()[i].cat]++;
+    if (WrapPill("All voices", g_voiceCat == -1, n - 1, true)) g_voiceCat = -1;
+    if (WrapPill(I_STARFILL " Favorites", g_voiceCat == -2, VoiceFavCount(), false)) g_voiceCat = -2;
+    for (int c = 0; c < vfx::VC_COUNT; c++)
+        if (WrapPill(vfx::CategoryName(c), g_voiceCat == c, counts[c], false)) g_voiceCat = c;
+    float sw = S(210);
+    ImGui::SameLine(0, S(12));
+    if (ImGui::GetCursorPosX() + sw > RightX()) ImGui::NewLine();
+    else ImGui::SameLine(RightX() - sw);
+    ImGui::SetNextItemWidth(sw);
+    ImGui::InputTextWithHint("##vsearch", I_SEARCH "  Search voices", g_voiceSearch, sizeof(g_voiceSearch));
+    ImGui::Dummy(ImVec2(0, S(2)));
+
+    std::string q = g_voiceSearch;
+    for (auto& ch : q) ch = (char)tolower((unsigned char)ch);
+    auto match = [&](int i) {
+        if (q.empty()) return true;
+        const vfx::VoiceDef& v = vfx::Voices()[i];
+        std::string s = std::string(v.name) + " " + v.desc + " " + vfx::CategoryName(v.cat);
+        for (auto& ch : s) ch = (char)tolower((unsigned char)ch);
+        return s.find(q) != std::string::npos;
+    };
+    if (!q.empty() || g_voiceCat != -1) {  // one flat grid
+        std::vector<int> ids;
+        for (int i = 1; i < n; i++) {
+            const vfx::VoiceDef& v = vfx::Voices()[i];
+            if (g_voiceCat == -2 && !VoiceFav(i)) continue;
+            if (g_voiceCat >= 0 && v.cat != g_voiceCat) continue;
+            if (match(i)) ids.push_back(i);
+        }
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (ids.empty()) {
+            ImGui::Dummy(ImVec2(0, S(12)));
+            Dim(g_voiceCat == -2 && q.empty() ? "No favorites yet. Hover a voice and click its star - the voice hotkey (%s) then cycles your favorites."
+                                              : "No voice matches \"%s\".", g_voiceCat == -2 && q.empty() ? HotkeyName(E->hk[HK_VOICE_CYCLE]).c_str() : g_voiceSearch);
+            ImGui::Dummy(ImVec2(0, S(12)));
+        } else {
+            VoiceGrid(ids);
+        }
+    } else {  // every category with its own header
+        for (int c = 0; c < vfx::VC_COUNT; c++) {
+            std::vector<int> ids;
+            for (int i = 1; i < n; i++) if (vfx::Voices()[i].cat == c) ids.push_back(i);
+            ImGui::Dummy(ImVec2(0, S(c ? 8 : 4)));
+            ImVec2 hp = ImGui::GetCursorScreenPos();
+            float lh = ImGui::GetTextLineHeight();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(hp.x + S(5), hp.y + lh * 0.5f), S(4.5f), U32(CatCol(c)));
+            ImGui::SetCursorScreenPos(ImVec2(hp.x + S(16), hp.y));
+            ImGui::PushFont(g_fontBold, 0.0f);
+            ImGui::TextUnformatted(vfx::CategoryName(c));
+            ImGui::PopFont();
+            ImGui::SameLine(0, S(8));
+            ImGui::TextColored(Col::dim, "%d", (int)ids.size());
+            VoiceGrid(ids);
+        }
+    }
+    ImGui::Dummy(ImVec2(0, S(6)));
+    Dim("Voices adapt to your own voice, so the girl voices sound right from a deep voice too. Hotkey %s cycles your favorites.",
+        HotkeyName(E->hk[HK_VOICE_CYCLE]).c_str());
+    CardEnd();
+}
+
 void DrawFx() {
     Params& p = E->p;
-    PageHeader("Voice FX", "Voice effects, the EARRAPE button, and how your mic opens.");
+    PageHeader("Voice FX", "40 voices that adapt to your own voice, the EARRAPE button, and how your mic opens.");
 
-    CardBegin("##voices", "Voice changer", nullptr, I_EMOJI);
-    static const struct { const char* name; const char* desc; const char* icon; } voices[VP_COUNT] = {
-        {"Normal", "Your voice", I_MIC}, {"Chipmunk", "High and squeaky", I_EMOJI}, {"Demon", "Low and evil", I_BOLT},
-        {"Robot", "Metallic buzz", I_ROBOT}, {"Radio", "Old walkie radio", I_MUSIC}};
-    float avail = ImGui::GetContentRegionAvail().x, sp = S(10);
-    float tw = (avail - sp * (VP_COUNT - 1)) / VP_COUNT, th = S(84);
-    for (int i = 0; i < VP_COUNT; i++) {
-        if (i) ImGui::SameLine(0, sp);
-        ImGui::PushID(i);
-        ImVec2 q = ImGui::GetCursorScreenPos();
-        bool clicked = ImGui::InvisibleButton("v", ImVec2(tw, th));
-        bool hov = ImGui::IsItemHovered(), sel = p.voice == i;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 e(q.x + tw, q.y + th);
-        if (sel) {
-            int v0 = dl->VtxBuffer.Size;
-            dl->AddRectFilled(q, e, IM_COL32_WHITE, S(12));
-            ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, q, e, U32(Acc1(), 0.9f), U32(Acc2(), 0.9f));
-        } else {
-            dl->AddRectFilled(q, e, U32(hov ? Col::card2 : Col::bg), S(12));
-        }
-        ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 1.3f);
-        dl->AddText(ImVec2(q.x + S(14), q.y + S(12)), sel ? IM_COL32_WHITE : U32(Acc1()), voices[i].icon);
-        ImGui::PopFont();
-        ImGui::PushFont(g_fontBold, 0.0f);
-        dl->AddText(ImVec2(q.x + S(14), q.y + S(40)), sel ? IM_COL32_WHITE : U32(Col::text), voices[i].name);
-        ImGui::PopFont();
-        dl->PushClipRect(q, e, true);
-        dl->AddText(ImVec2(q.x + S(14), q.y + S(60)), sel ? IM_COL32(255, 255, 255, 200) : U32(Col::dim), voices[i].desc);
-        dl->PopClipRect();
-        if (clicked) p.voice = i;
-        ImGui::PopID();
-    }
-    CardEnd();
+    DrawVoiceHero();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    DrawVoiceList();
 
     ImGui::Dummy(ImVec2(0, S(4)));
     if (BeginGrid("fx2", 2)) {

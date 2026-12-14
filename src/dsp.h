@@ -103,35 +103,6 @@ struct MonoLimiter {
     }
 };
 
-// Delay-line pitch shifter (two crossfaded taps). Cheap and good enough for voice FX.
-struct PitchShifter {
-    static constexpr int N = 4096;
-    float buf[N] = {};
-    int w = 0;
-    float phase = 0;
-    float win = 1680.0f;  // 35 ms window
-    inline float Read(float d) const {
-        float rp = (float)w - d;
-        while (rp < 0) rp += N;
-        int i = (int)rp; float f = rp - i;
-        float a = buf[i & (N - 1)], b = buf[(i + 1) & (N - 1)];
-        return a + (b - a) * f;
-    }
-    inline float Run(float x, float ratio) {
-        buf[w] = x;
-        float y = x;
-        if (ratio != 1.0f) {
-            phase += (1.0f - ratio) / win;
-            phase -= floorf(phase);
-            float p2 = phase + 0.5f; if (p2 >= 1) p2 -= 1;
-            float g1 = 0.5f - 0.5f * cosf(2 * kPi * phase);
-            y = g1 * Read(phase * win + 2) + (1 - g1) * Read(p2 * win + 2);
-        }
-        w = (w + 1) & (N - 1);
-        return y;
-    }
-};
-
 // Noise gate with a voice detector (detector also drives auto-ducking).
 struct Gate {
     float env = 0, gain = 1;

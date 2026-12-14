@@ -31,7 +31,7 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         o << "monitorId=" << ToUtf8(e.monitorId) << "\n";
     }
     o << "micFriends=" << p.micFriends << "\nmicMe=" << p.micMe << "\nmicMute=" << p.micMute
-      << "\nmicMode=" << p.micMode << "\nvoice=" << p.voice << "\nboostDb=" << p.boostDb << "\nbassDb=" << p.bassDb
+      << "\nmicMode=" << p.micMode << "\nvoice=" << vfx::Voices()[std::max(0, std::min(p.voice.load(), vfx::VoiceCount() - 1))].id << "\nboostDb=" << p.boostDb << "\nbassDb=" << p.bassDb
       << "\ndistortion=" << p.distortion << "\nearrapePowerDb=" << p.earrapePowerDb << "\nearrapeApps=" << p.earrapeApps
       << "\ngateOn=" << p.gateOn << "\ngateDb=" << p.gateDb << "\nduckOn=" << p.duckOn << "\nduckDb=" << p.duckDb
       << "\nsbFriends=" << p.sbFriends << "\nsbMe=" << p.sbMe << "\nfriendsMaster=" << p.friendsMaster
@@ -49,6 +49,18 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         o << "eq" << i << "=" << b.type << "," << b.freq << "," << b.gain << "," << b.q << "," << b.on << "\n";
     }
     for (int i = 0; i < 9; i++) if (!ui.favs[i].empty()) o << "fav" << i << "=" << ui.favs[i] << "\n";
+    {
+        std::string favs;
+        uint64_t fm = p.voiceFavs;
+        const int nv = std::min(vfx::VoiceCount(), kMaxVoices);
+        for (int i = 1; i < nv; i++) if (fm >> i & 1) favs += std::string(favs.empty() ? "" : ",") + vfx::Voices()[i].id;
+        o << "voiceFavs=" << favs << "\n";
+        for (int i = 0; i < nv; i++) {
+            float s = p.vStrength[i], pt = p.vPitch[i], th = p.vThroat[i];
+            if (s != 1.0f || pt != 0 || th != 0) o << "voiceTweak=" << vfx::Voices()[i].id << "|" << s << "|" << pt << "|" << th << "\n";
+        }
+        if (p.myVoiceHz > 0) o << "myVoiceHz=" << p.myVoiceHz << "\n";
+    }
     for (auto& pr : Presets()) if (!pr.builtin) o << "preset=" << SerializePreset(pr) << "\n";
     LockS l(e.lock);
     for (auto& a : e.apps) {
@@ -78,7 +90,37 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "micMe") p.micMe = F(v, 0);
         else if (k == "micMute") p.micMute = I(v, 0) != 0;
         else if (k == "micMode") p.micMode = I(v, 0);
-        else if (k == "voice") p.voice = std::max(0, std::min(I(v, 0), VP_COUNT - 1));
+        else if (k == "voice") {
+            static const char* legacy[] = {"normal", "chipmunk", "demon", "robot", "radio"};  // up to 1.5: a number
+            int idx = vfx::VoiceIndex(v.c_str());
+            if (idx < 0 && !v.empty() && isdigit((unsigned char)v[0])) idx = vfx::VoiceIndex(legacy[std::max(0, std::min(I(v, 0), 4))]);
+            p.voice = std::max(0, std::min(idx, kMaxVoices - 1));
+        }
+        else if (k == "voiceFavs") {
+            uint64_t fm = 0;
+            size_t a = 0;
+            while (a <= v.size()) {
+                size_t b = v.find(',', a);
+                if (b == std::string::npos) b = v.size();
+                int idx = vfx::VoiceIndex(v.substr(a, b - a).c_str());
+                if (idx > 0 && idx < kMaxVoices) fm |= 1ull << idx;
+                a = b + 1;
+            }
+            p.voiceFavs = fm;
+        }
+        else if (k == "voiceTweak") {
+            char id[64] = {};
+            float s = 1, pt = 0, th = 0;
+            if (sscanf(v.c_str(), "%63[^|]|%f|%f|%f", id, &s, &pt, &th) == 4) {
+                int idx = vfx::VoiceIndex(id);
+                if (idx >= 0 && idx < kMaxVoices) {
+                    p.vStrength[idx] = Clamp(s, 0.0f, 1.5f);
+                    p.vPitch[idx] = Clamp(pt, -12.0f, 12.0f);
+                    p.vThroat[idx] = Clamp(th, -1.0f, 1.0f);
+                }
+            }
+        }
+        else if (k == "myVoiceHz") p.myVoiceHz = Clamp(F(v, 0), 0.0f, 400.0f);
         else if (k == "boostDb") p.boostDb = F(v, 0);
         else if (k == "bassDb") p.bassDb = F(v, 0);
         else if (k == "distortion") p.distortion = F(v, 0);

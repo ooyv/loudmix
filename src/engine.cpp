@@ -270,9 +270,9 @@ bool Engine::Start() {
     mix_.assign(kMaxBlock * 2, 0);
     tmp_.assign(kMaxBlock * 2, 0);
     mono_.assign(kMaxBlock, 0);
-    comb_.assign(240, 0);
     test_.assign((size_t)kRate * 8, 0.0f);
     if (!rnn_) rnn_ = rnnoise_create(nullptr);
+    if (p.myVoiceHz > 0) { vfx_.sh.learnedHz = p.myVoiceHz; vfx_.sh.learnedFrames = 400; }  // learned last time
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     quit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     running_ = true;
@@ -834,7 +834,16 @@ void Engine::PollHotkeys() {
     p.earrapeKeyHeld = HotkeyHeld(hk[HK_EARRAPE_HOLD]);
     if (edges_[HK_MUTE_TOGGLE].Pressed(hk[HK_MUTE_TOGGLE])) p.micMute = !p.micMute;
     if (edges_[HK_EARRAPE_TOGGLE].Pressed(hk[HK_EARRAPE_TOGGLE])) p.earrapeToggle = !p.earrapeToggle;
-    if (edges_[HK_VOICE_CYCLE].Pressed(hk[HK_VOICE_CYCLE])) p.voice = (p.voice + 1) % VP_COUNT;
+    if (edges_[HK_VOICE_CYCLE].Pressed(hk[HK_VOICE_CYCLE])) {  // Normal -> each favorite -> Normal (all voices if no favorites)
+        const int n = vfx::VoiceCount();
+        uint64_t favs = p.voiceFavs;
+        int v = p.voice;
+        for (int k = 0; k < n; k++) {
+            v = (v + 1) % n;
+            if (v == 0 || !favs || (favs >> v & 1)) break;
+        }
+        p.voice = v;
+    }
     int step = 0;
     if (edges_[HK_APPS_UP].Pressed(hk[HK_APPS_UP])) step = 1;
     if (edges_[HK_APPS_DOWN].Pressed(hk[HK_APPS_DOWN])) step = -1;
@@ -859,7 +868,48 @@ void Engine::PollHotkeys() {
     }
 }
 
+#ifdef LOUDMIX_TEST_INSTANCE
+// Test copies only. LOUDMIX_TEST_MIC_WAV = a 48 kHz 16-bit mono WAV played in place of the mic (looped),
+// LOUDMIX_TEST_MIC_OUT = file that gets the processed mic as raw float32, LOUDMIX_TEST_VOICE_SCRIPT = "ms=voiceId;...".
+static struct TestMic {
+    std::vector<float> wav, buf;
+    size_t pos = 0;
+    FILE* out = nullptr;
+    std::vector<std::pair<double, int>> script;
+    size_t at = 0;
+    double t0 = 0, busy = 0, worst = 0, lastLog = 0;
+    int blocks = 0;
+    bool init = false;
+} g_tm;
+static void TestMicInit() {
+    g_tm.init = true;
+    if (const char* f = getenv("LOUDMIX_TEST_MIC_WAV")) {
+        if (FILE* fp = fopen(f, "rb")) {
+            fseek(fp, 44, SEEK_SET);
+            int16_t b[4096];
+            size_t k;
+            while ((k = fread(b, 2, 4096, fp)) > 0) for (size_t i = 0; i < k; i++) g_tm.wav.push_back(b[i] / 32768.0f);
+            fclose(fp);
+        }
+        Log("test mic: %zu samples", g_tm.wav.size());
+    }
+    if (const char* f = getenv("LOUDMIX_TEST_MIC_OUT")) g_tm.out = fopen(f, "wb");
+    if (const char* sc = getenv("LOUDMIX_TEST_VOICE_SCRIPT"))
+        for (const char* p = sc; *p;) {
+            const char* eq = strchr(p, '='); if (!eq) break;
+            const char* semi = strchr(eq, ';');
+            std::string id(eq + 1, semi ? semi : eq + 1 + strlen(eq + 1));
+            g_tm.script.push_back({atof(p), vfx::VoiceIndex(id.c_str())});
+            if (!semi) break;
+            p = semi + 1;
+        }
+}
+#endif
+
 void Engine::CaptureMic() {
+#ifdef LOUDMIX_TEST_INSTANCE
+    if (!g_tm.init) TestMicInit();
+#endif
     Stream* s = mic_.get();
     if (!s || s->dead) return;
     for (int guard = 0; guard < 64; guard++) {
@@ -872,6 +922,35 @@ void Engine::CaptureMic() {
         if (FAILED(s->cap->GetBuffer(&d, &fr, &fl, nullptr, nullptr))) { s->dead = true; return; }
         for (UINT32 off = 0; off < fr;) {
             int chunk = (int)std::min<UINT32>(fr - off, kMaxBlock);
+#ifdef LOUDMIX_TEST_INSTANCE
+            if (!g_tm.wav.empty()) {
+                if (!g_tm.t0) g_tm.t0 = Now100ns();
+                double ms = (Now100ns() - g_tm.t0) / 1e4;
+                while (g_tm.at < g_tm.script.size() && ms >= g_tm.script[g_tm.at].first) {
+                    int v = g_tm.script[g_tm.at++].second;
+                    if (v >= 0) p.voice = v;
+                }
+                g_tm.buf.resize(2 * chunk);
+                for (int i = 0; i < chunk; i++) {
+                    g_tm.buf[2 * i] = g_tm.buf[2 * i + 1] = g_tm.wav[g_tm.pos];
+                    g_tm.pos = (g_tm.pos + 1) % g_tm.wav.size();
+                }
+                double a = Now100ns();
+                ProcessMicBlock(g_tm.buf.data(), chunk, false);
+                double us = (Now100ns() - a) / 10.0;
+                g_tm.busy += us; g_tm.worst = std::max(g_tm.worst, us); g_tm.blocks++;
+                if (g_tm.out) fwrite(mono_.data(), 4, chunk, g_tm.out);
+                if (ms - g_tm.lastLog > 5000) {
+                    Log("test mic: dsp %.1f%% of real time, worst block %.0f us, voice %d, in %.0f Hz out %.0f Hz, learned %.0f Hz",
+                        g_tm.busy / (g_tm.blocks ? g_tm.blocks : 1) / (chunk / 48.0) / 10.0, g_tm.worst, p.voice.load(),
+                        p.voiceInHz.load(), p.voiceOutHz.load(), vfx_.sh.learnedHz);
+                    g_tm.lastLog = ms; g_tm.busy = 0; g_tm.worst = 0; g_tm.blocks = 0;
+                    if (g_tm.out) fflush(g_tm.out);
+                }
+                off += chunk;
+                continue;
+            }
+#endif
             ProcessMicBlock((const float*)d + 2 * off, chunk, (fl & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
             off += chunk;
         }
@@ -882,14 +961,12 @@ void Engine::CaptureMic() {
 void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
     const bool er = p.EarrapeOn();
     const bool open = !p.micMute && !(p.micMode == MM_PTT && !p.pttHeld) && !p.ptmHeld;
-    const int voice = p.voice;
-    if (voice != lastVoice_) {
-        lastVoice_ = voice;
-        radioHp_ = Biquad(); radioLp_ = Biquad();
-        radioHp_.HighPass(450.0f);
-        radioLp_.LowPass(2800.0f);
-        std::fill(comb_.begin(), comb_.end(), 0.0f);
-    }
+    const int voice = std::max(0, std::min(p.voice.load(), std::min(vfx::VoiceCount(), kMaxVoices) - 1));
+    vfx_.Select(voice);
+    vfx_.strength = p.vStrength[voice];
+    vfx_.pitchAdj = p.vPitch[voice];
+    vfx_.throatAdj = p.vThroat[voice];
+    vfx_.extraSemis = p.pitchSemis;  // Mic Studio's pitch slider rides on the same engine
     // parametric EQ: recompute coefficients only when the UI changed something
     const int ev = p.eqVersion;
     if (ev != eqVer_) {
@@ -904,11 +981,6 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
     const bool compOn = p.compOn;
     const float cThr = p.compThr, cRatio = std::max(1.0f, p.compRatio.load());
     const float cAtk = Compressor::Coef(p.compAtk), cRel = Compressor::Coef(p.compRel), cMk = DbToLin(p.compMakeup);
-
-    float ratio = powf(2.0f, p.pitchSemis / 12.0f);
-    if (voice == VP_CHIPMUNK) ratio *= 1.6f;
-    else if (voice == VP_DEMON) ratio *= 0.66f;
-    if (fabsf(ratio - 1.0f) < 0.002f) ratio = 1.0f;
 
     // earrape: "clear" and "crunchy" level the voice first (AGC), add presence so consonants
     // survive, then saturate softly into a limiter. "destroyed" is the old hard-clip sound.
@@ -963,22 +1035,7 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
         x = gate_.Run(x, gateOn, thr);
         micOpen_ += (openT - micOpen_) * 0.004f;
         x *= micOpen_;
-        if (ratio != 1.0f) x = pitch_.Run(x, ratio);
-        switch (voice) {
-            case VP_DEMON: x *= 1.4f; break;
-            case VP_ROBOT: {
-                x *= sinf(robotPh_) * 1.6f;
-                robotPh_ += 2 * kPi * 60.0f / kRate;
-                if (robotPh_ > 2 * kPi) robotPh_ -= 2 * kPi;
-                float y = x + 0.55f * comb_[combW_];
-                comb_[combW_] = y;
-                combW_ = (combW_ + 1) % (int)comb_.size();
-                x = y * 0.6f;
-                break;
-            }
-            case VP_RADIO: x = tanhf(radioLp_.Run(radioHp_.Run(x)) * 4.0f) * 0.5f; break;
-            default: break;
-        }
+        x = vfx_.Run(x);
         if (eqOn)
             for (int b = 0; b < kBands; b++)
                 if (eqAct_[b]) x = eqF_[b].Run(x);
@@ -1001,6 +1058,10 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
         }
     }
     specW.store(sw, std::memory_order_relaxed);
+    const bool voiced = vfx_.sh.voicedNow && open;
+    p.voiceInHz = voiced ? vfx_.sh.inHz : 0.0f;
+    p.voiceOutHz = voiced && vfx_.Active() ? vfx_.sh.outHz : 0.0f;
+    if (vfx_.sh.learnedFrames >= 400) p.myVoiceHz = vfx_.sh.learnedHz;
     if (ts == TS_RECORDING) p.testProgress = (float)testLen_ / (float)test_.size();
     p.compGr = compOn ? comp_.gr : 0.0f;
     p.talking = gate_.voice && open;

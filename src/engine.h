@@ -2,12 +2,13 @@
 #pragma once
 #include "common.h"
 #include "dsp.h"
+#include "voicefx.h"
 
 enum HotkeyId {
     HK_PTT, HK_PTM, HK_MUTE_TOGGLE, HK_EARRAPE_HOLD, HK_EARRAPE_TOGGLE, HK_VOICE_CYCLE,
     HK_APPS_UP, HK_APPS_DOWN, HK_APPS_MUTE, HK_SB_STOP, HK_COUNT
 };
-enum VoicePreset { VP_NORMAL, VP_CHIPMUNK, VP_DEMON, VP_ROBOT, VP_RADIO, VP_COUNT };
+static constexpr int kMaxVoices = 64;  // room in the per-voice tweak tables (vfx::VoiceCount() is 41)
 enum MicMode { MM_ALWAYS, MM_PTT };
 enum EarrapeStyle { ER_CLEAR, ER_CRUNCHY, ER_DESTROYED, ER_COUNT };
 enum TestState { TS_IDLE, TS_RECORDING, TS_PLAYING };
@@ -81,11 +82,16 @@ struct Clip {
 struct DevInfo { std::wstring id, name; bool isDefault = false; };
 
 struct Params {
+    Params() { for (int i = 0; i < kMaxVoices; i++) { vStrength[i] = 1.0f; vPitch[i] = 0; vThroat[i] = 0; } }
     std::atomic<float> micFriends{1.0f}, micMe{0.0f};
     std::atomic<bool>  micMute{false};
     std::atomic<int>   micMode{MM_ALWAYS};
     std::atomic<bool>  pttHeld{false}, ptmHeld{false};
-    std::atomic<int>   voice{VP_NORMAL};
+    std::atomic<int>   voice{0};          // index into vfx::Voices(), 0 = Normal
+    std::atomic<float> vStrength[kMaxVoices], vPitch[kMaxVoices], vThroat[kMaxVoices];  // per-voice tweaks
+    std::atomic<uint64_t> voiceFavs{0};   // bit i = voice i is a favorite (the cycle hotkey walks these)
+    std::atomic<float> myVoiceHz{0};      // learned speaking pitch (0 = not learned yet)
+    std::atomic<float> voiceInHz{0}, voiceOutHz{0};  // live readout while talking (0 = not voiced)
     std::atomic<float> boostDb{0}, bassDb{0}, distortion{0};
     std::atomic<bool>  earrapeToggle{false}, earrapeKeyHeld{false}, earrapeUiHeld{false};
     std::atomic<float> earrapePowerDb{30};
@@ -173,8 +179,8 @@ private:
     // audio-thread state
     Ring micF_, micM_;
     Gate gate_;
-    PitchShifter pitch_;
-    Biquad bass_, radioHp_, radioLp_, combLp_;
+    vfx::Engine vfx_;
+    Biquad bass_;
     Biquad eqF_[kBands];
     bool eqAct_[kBands] = {};
     int eqVer_ = -1;
@@ -188,10 +194,7 @@ private:
     bool aiWas_ = false;
     std::vector<float> test_;
     size_t testLen_ = 0, testPos_ = 0;
-    float robotPh_ = 0, micOpen_ = 1;
-    std::vector<float> comb_;
-    int combW_ = 0;
-    int lastVoice_ = -1;
+    float micOpen_ = 1;
     float lastBass_ = -999;
     Limiter limF_, limM_;
     float gMicF_ = 0, gMicM_ = 0, gSbF_ = 0, gSbM_ = 0, gMasF_ = 1, gMasM_ = 1, duck_ = 1;

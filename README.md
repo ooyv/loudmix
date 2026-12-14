@@ -99,16 +99,27 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <h3>🎭 Voice changer: 40 voices</h3>
+      Girls, Anime, Guys &amp; kids, Robots &amp; radio, Creatures, and Fun &amp; places.
+      <ul>
+        <li>Learns your normal pitch, so the girl and anime voices sound right from a deep voice too</li>
+        <li>Shifts both pitch and throat size (formants), with about 30 ms of delay</li>
+        <li>Fine-tune strength, pitch and throat size for each voice</li>
+        <li>Star your favorites, then cycle through them with a hotkey</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
       <h3>🎛️ Pro mic tools</h3>
       <ul>
         <li>Noise gate and compressor</li>
         <li>Voice pitch, ±12 semitones</li>
-        <li>Voice changer: Chipmunk, Demon, Robot, Radio</li>
         <li>Push-to-talk and push-to-mute</li>
         <li>Auto-duck: lowers the music while you talk</li>
       </ul>
     </td>
-    <td width="50%" valign="top">
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
       <h3>⚡ Light and self-updating</h3>
       <ul>
         <li>One small exe (under 3 MB): under 1% CPU, about 70 MB RAM</li>
