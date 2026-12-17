@@ -138,7 +138,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       <h3>⚡ Light and self-updating</h3>
       <ul>
         <li>One small exe (under 3 MB): under 1% CPU, about 70 MB RAM</li>
-        <li>Soundboard with hotkeys, and a trimmer: cut the silence, drag the edges, add fades</li>
+        <li>Soundboard with hotkeys, names you can change, and a trimmer: cut the silence, drag the edges, add fades. Loudmix keeps its own copy of each sound, so it still works if you delete the original file</li>
         <li>5 color themes and a system tray icon</li>
         <li>Updates itself in one click and keeps your settings</li>
         <li>Each update is checked against its SHA-256 fingerprint</li>

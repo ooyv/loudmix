@@ -178,7 +178,8 @@ public:
     std::shared_ptr<AppSource> AddApp(const std::wstring& exe, const std::wstring& display, bool dedicated = false);
     void RemoveApp(const std::shared_ptr<AppSource>& a);
     std::shared_ptr<Clip> AddClip(const std::wstring& path);
-    void RemoveClip(const std::shared_ptr<Clip>& c);
+    void RemoveClip(const std::shared_ptr<Clip>& c);  // also deletes Loudmix's own copy of the file
+    static std::wstring DefaultClipName(const std::wstring& path);
     void ToggleClip(const std::shared_ptr<Clip>& c);
     void StopAllClips();
     void PreviewClip(const std::shared_ptr<Clip>& c, float fromSec);  // plays the trimmed part, from fromSec, to your headphones only
@@ -296,6 +297,7 @@ bool LaunchBrowserWindow(const std::wstring& exeLower);  // opens (or adds a win
 std::wstring ExeDisplayName(const std::wstring& fullPath, const std::wstring& exe);
 std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const std::wstring& exeLower, DWORD rootPid, bool* anyMuted);
 // decode.cpp
+std::wstring SoundsDir();  // where Loudmix keeps its copies of soundboard sounds
 bool DecodeAudioFile(const std::wstring& path, std::vector<float>& out, int maxSeconds);
 // writes 48 kHz stereo float as AAC (.m4a), or .wav if Windows has no AAC encoder; base has no extension
 bool EncodeAudioFile(const std::wstring& base, const float* stereo, size_t frames, std::wstring& written);

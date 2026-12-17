@@ -74,10 +74,9 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         if (a->removed) continue;
         o << "app=" << ToUtf8(a->exe) << "|" << ToUtf8(a->display) << "|" << a->friends << "|" << a->me << "|" << a->mute << "|" << a->dedicated << "\n";
     }
-    for (auto& c : e.clips) {  // path|volume|hotkey|trim start|trim end|fade in|fade out (older versions read the first 3)
+    for (auto& c : e.clips) {  // path|volume|hotkey|trim start|trim end|fade in|fade out|name (older versions read the first 3)
         o << "clip=" << ToUtf8(c->path) << "|" << c->vol << "|" << c->hotkey;
-        if (c->trimStart > 0 || c->trimEnd > 0 || c->fadeIn > 0 || c->fadeOut > 0)
-            o << "|" << c->trimStart << "|" << c->trimEnd << "|" << c->fadeIn << "|" << c->fadeOut;
+        o << "|" << c->trimStart << "|" << c->trimEnd << "|" << c->fadeIn << "|" << c->fadeOut << "|" << ToUtf8(c->name);
         o << "\n";
     }
     return o.str();
@@ -222,6 +221,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
                     c->fadeIn = Clamp(F(f[5], 0), 0.0f, 10.0f);
                     c->fadeOut = Clamp(F(f[6], 0), 0.0f, 10.0f);
                 }
+                if (f.size() >= 8 && !f[7].empty()) c->name = FromUtf8(f[7]);
             }
         }
     }

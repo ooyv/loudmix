@@ -2277,6 +2277,61 @@ void AddSounds() {
     }
 }
 
+// ---- rename a soundboard sound
+static struct {
+    std::shared_ptr<Clip> clip;
+    char name[96] = "";
+    bool openReq = false, focus = false;
+} g_rn;
+
+static void OpenRename(const std::shared_ptr<Clip>& c) {
+    g_rn.clip = c;
+    snprintf(g_rn.name, sizeof(g_rn.name), "%s", ToUtf8(c->name).c_str());
+    g_rn.openReq = true;
+    g_rn.focus = true;
+}
+
+static void DrawRename() {
+    if (g_rn.openReq) { g_rn.openReq = false; ImGui::OpenPopup("Rename sound"); }
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(S(440), 0), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, Col::bg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(22), S(18)));
+    if (ImGui::BeginPopupModal("Rename sound", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        ImGui::PushFont(g_fontBig, ImGui::GetStyle().FontSizeBase * 1.35f);
+        ImGui::TextUnformatted("Rename sound");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (g_rn.focus) { ImGui::SetKeyboardFocusHere(); g_rn.focus = false; }
+        ImGui::SetNextItemWidth(-1);
+        bool enter = ImGui::InputTextWithHint("##rn", "Sound name", g_rn.name, sizeof(g_rn.name),
+                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        Dim("Only changes the name in Loudmix. Leave it empty to use the file's name.");
+        ImGui::Dummy(ImVec2(0, S(8)));
+        const float bw = S(120), W = ImGui::GetContentRegionAvail().x;
+        bool close = false;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + W - bw * 2 - S(10));
+        if (GhostButton("Cancel", ImVec2(bw, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
+        ImGui::SameLine(0, S(10));
+        if (AccentButton(I_CHECK "  Save", ImVec2(bw, 0)) || enter) {
+            std::string n = g_rn.name;
+            for (auto& ch : n) if (ch == '|' || ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+            while (!n.empty() && n.back() == ' ') n.pop_back();
+            while (!n.empty() && n.front() == ' ') n.erase(n.begin());
+            if (g_rn.clip) {
+                LockX l(E->lock);
+                g_rn.clip->name = n.empty() ? Engine::DefaultClipName(g_rn.clip->path) : FromUtf8(n);
+            }
+            close = true;
+        }
+        if (close) { g_rn.clip.reset(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
 void DrawSoundboard() {
     std::vector<std::shared_ptr<Clip>> clips;
     { LockS l(E->lock); clips = E->clips; }
@@ -2297,6 +2352,7 @@ void DrawSoundboard() {
     }
 #endif
     DrawTrimmer();
+    DrawRename();
     if (AccentButton(I_ADD "  Add sounds")) AddSounds();
     ImGui::SameLine();
     if (GhostButton(I_STOP "  Stop all")) E->StopAllClips();
@@ -2354,16 +2410,19 @@ void DrawSoundboard() {
                 float a = c->trimStart, b = c->trimEnd > 0 ? std::min(c->trimEnd.load(), c->Seconds()) : c->Seconds();
                 snprintf(stb, sizeof(stb), "%s  \xC2\xB7  %.1f s%s", playing ? "playing" : "click to play", std::max(0.0f, b - a), trimmed ? " (trimmed)" : "");
             }
-            const char* st = c->failed ? "can't read this file" : (!c->loaded ? "loading..." : stb);
+            const char* st = !c->failed ? (!c->loaded ? "loading..." : stb)
+                             : (GetFileAttributesW(c->path.c_str()) == INVALID_FILE_ATTRIBUTES ? "file is gone: add it again" : "can't read this file");
             dl->AddText(ImVec2(q.x + S(52), q.y + S(36)), c->failed ? U32(Col::red) : (playing ? IM_COL32(255, 255, 255, 210) : U32(Col::dim)), st);
             if (clicked) E->ToggleClip(c);
-            HotkeyButton("hk", c->hotkey, 1000, c, w - 2 * (ImGui::GetFrameHeight() + S(6)));
+            HotkeyButton("hk", c->hotkey, 1000, c, w - 3 * (ImGui::GetFrameHeight() + S(6)));
+            ImGui::SameLine(0, S(6));
+            if (IconButton(I_EDIT, "rn", "Rename")) OpenRename(c);
             ImGui::SameLine(0, S(6));
             ImGui::BeginDisabled(!c->loaded);
             if (IconButton(I_CUT, "t", "Trim this sound")) OpenTrimmer(c);
             ImGui::EndDisabled();
             ImGui::SameLine(0, S(6));
-            if (IconButton(I_DELETE, "d", "Remove sound")) E->RemoveClip(c);
+            if (IconButton(I_DELETE, "d", "Remove sound (Loudmix keeps its own copy until you do this)")) E->RemoveClip(c);
             CoolSliderA("##v", c->vol, 0, 2, "%.0f%%", 100, 1.0f);
             CardEnd();
             ImGui::PopID();

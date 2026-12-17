@@ -6,6 +6,7 @@
 #include "engine.h"
 #include <avrt.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <thread>
 #include <propsys.h>
 #include "rnnoise.h"
@@ -355,22 +356,64 @@ void Engine::RemoveApp(const std::shared_ptr<AppSource>& a) {
     SetEvent(wake_);
 }
 
+// Soundboard sounds live in Loudmix's own Sounds folder: adding a sound copies it there, so it keeps
+// working after the original file is moved or deleted. Only Remove in the app deletes that copy.
+std::wstring SoundsDir() { return AppDataDir() + L"Sounds\\"; }
+
+static bool IsKeptSound(const std::wstring& p) {
+    const std::wstring d = SoundsDir();
+    return p.size() > d.size() && _wcsnicmp(p.c_str(), d.c_str(), d.size()) == 0;
+}
+
+static std::wstring FileNameOf(const std::wstring& p) {
+    size_t s = p.find_last_of(L"\\/");
+    return s == std::wstring::npos ? p : p.substr(s + 1);
+}
+
+std::wstring Engine::DefaultClipName(const std::wstring& path) {
+    std::wstring n = FileNameOf(path);
+    size_t dot = n.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) n.resize(dot);
+    return n;
+}
+
+// a free path in the Sounds folder for "name.ext" (adds " (2)", " (3)"... when taken)
+static std::wstring FreeSoundPath(const std::wstring& stem, const std::wstring& ext) {
+    std::wstring d = SoundsDir();
+    CreateDirectoryW(d.c_str(), nullptr);
+    std::wstring p = d + stem + ext;
+    for (int k = 2; GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES && k < 10000; k++)
+        p = d + stem + L" (" + std::to_wstring(k) + L")" + ext;
+    return p;
+}
+
 std::shared_ptr<Clip> Engine::AddClip(const std::wstring& path) {
     auto c = std::make_shared<Clip>();
     c->path = path;
-    size_t s = path.find_last_of(L"\\/");
-    c->name = s == std::wstring::npos ? path : path.substr(s + 1);
-    size_t dot = c->name.find_last_of(L'.');
-    if (dot != std::wstring::npos) c->name.resize(dot);
+    c->name = DefaultClipName(path);
     LockX l(lock);
     clips.push_back(c);
     return c;
 }
 
 void Engine::RemoveClip(const std::shared_ptr<Clip>& c) {
-    LockX l(lock);
-    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c; }), voices_.end());
-    clips.erase(std::remove(clips.begin(), clips.end(), c), clips.end());
+    std::wstring path;
+    {
+        LockX l(lock);
+        voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.clip == c; }), voices_.end());
+        clips.erase(std::remove(clips.begin(), clips.end(), c), clips.end());
+        path = c->path;
+        for (auto& o : clips) if (_wcsicmp(o->path.c_str(), path.c_str()) == 0) path.clear();  // still used
+    }
+    if (!path.empty() && IsKeptSound(path)) {  // our own copy: to the Recycle Bin, never the user's original
+        std::wstring from = path;
+        from.push_back(L'\0');
+        SHFILEOPSTRUCTW op = {};
+        op.wFunc = FO_DELETE;
+        op.pFrom = from.c_str();
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+        SHFileOperationW(&op);
+    }
 }
 
 // A playing copy of a clip, limited to its trimmed part. Call with the lock held.
@@ -818,8 +861,37 @@ void Engine::LoadClips() {
     { LockS l(lock); list = clips; }
     for (auto& c : list) {
         if (c->loaded || c->failed) continue;
+        std::wstring src;
+        { LockS l(lock); src = c->path; }
+        // keep our own copy (also moves sounds added by older versions in, while their file still exists)
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        const bool kept = IsKeptSound(src);
+        if (!kept && GetFileAttributesExW(src.c_str(), GetFileExInfoStandard, &fa) && !(fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            fa.nFileSizeHigh == 0 && fa.nFileSizeLow <= 64u * 1024 * 1024) {
+            std::wstring fn = FileNameOf(src), ext;
+            size_t dot = fn.find_last_of(L'.');
+            if (dot != std::wstring::npos && dot > 0) { ext = fn.substr(dot); fn.resize(dot); }
+            std::wstring dst = FreeSoundPath(fn, ext);
+            if (CopyFileW(src.c_str(), dst.c_str(), TRUE)) {
+                LockX l(lock);
+                c->path = dst;
+                Log("sound: kept a copy of %s", ToUtf8(src).c_str());
+            }
+        }
+        std::wstring path;
+        { LockS l(lock); path = c->path; }
         std::vector<float> pcm;
-        if (DecodeAudioFile(c->path, pcm, 120)) {
+        if (DecodeAudioFile(path, pcm, 120)) {
+            if (!IsKeptSound(path)) {  // too big to copy as is: keep what Loudmix plays (up to 2 minutes) instead
+                std::wstring stem = DefaultClipName(path), written;
+                std::wstring base = FreeSoundPath(stem, L".m4a");
+                base.resize(base.size() - 4);
+                if (EncodeAudioFile(base, pcm.data(), pcm.size() / 2, written)) {
+                    LockX l(lock);
+                    c->path = written;
+                    Log("sound: kept an encoded copy of %s", ToUtf8(path).c_str());
+                }
+            }
             LockX l(lock);
             c->pcm.swap(pcm);
             c->loaded = true;
