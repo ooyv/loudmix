@@ -7,6 +7,8 @@
 #include "install.h"
 #include "imgui_internal.h"
 #include <shellapi.h>
+#include <shlobj.h>
+#include <thread>
 #include <commdlg.h>
 #include <cstdio>
 
@@ -50,7 +52,7 @@ Engine* E = nullptr;
 UiPrefs* U = nullptr;
 HWND g_hwnd = nullptr;
 
-enum Page { PG_MIXER, PG_STUDIO, PG_FX, PG_EARRAPE, PG_SOUNDBOARD, PG_HOTKEYS, PG_SETTINGS, PG_COUNT };
+enum Page { PG_MIXER, PG_STUDIO, PG_FX, PG_EARRAPE, PG_SOUNDBOARD, PG_CLIPS, PG_HOTKEYS, PG_SETTINGS, PG_COUNT };
 int g_page = PG_MIXER;
 
 int g_capture = -1;  // hotkey being recorded: 0..HK_COUNT-1, or 1000 for a clip
@@ -340,7 +342,7 @@ void DrawSidebar(float width) {
     UpdateStatus us = UpdaterGet();
     const char* upBadge = (us.state == UP_AVAILABLE || us.state == UP_READY) ? "NEW" : nullptr;
     struct { const char* icon; const char* label; } nav[PG_COUNT] = {
-        {I_VOLUME, "Mixer"}, {I_EQ, "Mic Studio"}, {I_EMOJI, "Voice FX"}, {I_BOLT, "EARRAPE"}, {I_GRID, "Soundboard"}, {I_KEY, "Hotkeys"}, {I_SETTINGS, "Settings"}};
+        {I_VOLUME, "Mixer"}, {I_EQ, "Mic Studio"}, {I_EMOJI, "Voice FX"}, {I_BOLT, "EARRAPE"}, {I_GRID, "Soundboard"}, {I_RECORD, "Clips"}, {I_KEY, "Hotkeys"}, {I_SETTINGS, "Settings"}};
     for (int i = 0; i < PG_COUNT; i++)
         if (NavItem(nav[i].icon, nav[i].label, g_page == i, i == PG_SETTINGS ? upBadge : nullptr)) g_page = i;
 
@@ -1813,6 +1815,8 @@ static const ErMode kErModes[ER_COUNT] = {
     {"Deep fried", "Crushed to 4 bits: the worst webcam mic ever made", "\xE2\x99\xA8", 0xFF8A00},
     {"Glitch", "Random stutters, chipmunk bursts, slow-mo and reverse", "\xE2\x96\x9A", 0x2EE6A0},
     {"Doom echo", "An echo that piles up into a wall of noise", "\xE2\x97\x8E", 0x4F8BFF},
+    {"System error", "Error dings pile up until the PC freezes. More pop in while you talk", "\xEE\x9E\x83", 0x3A8DFF},
+    {"Siren", "Wailing sirens and a piercing whistle, then you an octave up", "\xEE\x9E\x81", 0xFF2D55},
 };
 static int CurErStyle() { return std::max(0, std::min(E->p.earrapeStyle.load(), ER_COUNT - 1)); }
 
@@ -1922,7 +1926,7 @@ void DrawEarrape() {
     CardBegin("##ermodes", nullptr);
     SmallCaps("CHAOS");
     ImGui::SameLine(0, S(8));
-    ImGui::TextColored(Col::dim, "the new ones. The first three open with a blast");
+    ImGui::TextColored(Col::dim, "the new ones. Five of them open with a blast");
     ErGrid(kFirstChaos, ER_COUNT);
     ImGui::Dummy(ImVec2(0, S(8)));
     SmallCaps("CLASSIC");
@@ -2375,7 +2379,7 @@ void DrawHotkeys() {
     static const char* labels[HK_COUNT] = {
         "Push-to-talk (hold)", "Push-to-mute (hold)", "Mute / unmute mic", "EARRAPE while held", "EARRAPE on / off",
         "Next voice effect", "Apps louder for friends (+10%)", "Apps quieter for friends (-10%)", "Mute / unmute apps for friends",
-        "Stop all soundboard sounds"};
+        "Stop all soundboard sounds", "Save a clip (instant replay)"};
     CardBegin("##hk", nullptr);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(S(8), S(8)));
     if (ImGui::BeginTable("hk", 2, ImGuiTableFlags_BordersInnerH)) {
@@ -2434,6 +2438,8 @@ void SwitchRowA(const char* label, std::atomic<bool>& v) {
 }
 
 static void DrawLicenses();
+#include "ui_clips.inc"
+
 void DrawSettings() {
     Params& p = E->p;
     if (g_devVersionSeen != E->devicesVersion) {
@@ -2661,6 +2667,8 @@ void UiInit(Engine* e, UiPrefs* ui, HWND hwnd, bool justUpdated) {
 #ifdef LOUDMIX_UI_PREVIEW
     if (const char* pg = getenv("LOUDMIX_PREVIEW_PAGE")) g_page = atoi(pg);
     else g_page = PG_STUDIO;
+    if (const char* d = getenv("LOUDMIX_PREVIEW_CLIPDIR")) E->clipDir = FromUtf8(d);
+    if (getenv("LOUDMIX_PREVIEW_CLIPON")) E->p.clipOn = true;
     U->seenWelcome = true;
     g_autoCheckAt = -1;
 #endif
@@ -2702,12 +2710,14 @@ void UiFrame() {
                           ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
     DrawUpdateBanner();
+    ClipWatch();
     switch (g_page) {
         case PG_MIXER: DrawMixer(); break;
         case PG_STUDIO: DrawStudio(); break;
         case PG_FX: DrawFx(); break;
         case PG_EARRAPE: DrawEarrape(); break;
         case PG_SOUNDBOARD: DrawSoundboard(); break;
+        case PG_CLIPS: DrawClips(); break;
         case PG_HOTKEYS: DrawHotkeys(); break;
         case PG_SETTINGS: DrawSettings(); break;
         default: break;

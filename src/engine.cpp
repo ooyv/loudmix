@@ -5,6 +5,8 @@
 //                                       Windows app volumes, decodes soundboard clips.
 #include "engine.h"
 #include <avrt.h>
+#include <shlobj.h>
+#include <thread>
 #include <propsys.h>
 #include "rnnoise.h"
 
@@ -260,6 +262,7 @@ Engine::Engine() {
     hk[HK_APPS_UP] = HkPack(VK_UP, true, true, false);
     hk[HK_APPS_DOWN] = HkPack(VK_DOWN, true, true, false);
     hk[HK_SB_STOP] = HkPack(VK_END, true, true, false);
+    hk[HK_CLIP_SAVE] = HkPack(VK_F10, true, true, false);
 }
 Engine::~Engine() { Stop(); }
 
@@ -271,7 +274,18 @@ bool Engine::Start() {
     tmp_.assign(kMaxBlock * 2, 0);
     mono_.assign(kMaxBlock, 0);
     test_.assign((size_t)kRate * 8, 0.0f);
-    chaos_.Init();  // makes the EARRAPE intro sounds (explosion, air horn, bass drop)
+    chaos_.Init();  // makes the EARRAPE intro sounds (explosion, air horn, bass drop, ...)
+    if (!cue_) {
+        cue_ = std::make_shared<Clip>();
+        const int n = (int)(0.2f * kRate);
+        cue_->pcm.assign((size_t)n * 2, 0.0f);
+        for (int i = 0; i < n; i++) {
+            float t = i / (float)kRate, f = t < 0.08f ? 1320.0f : 1760.0f, tt = t < 0.08f ? t : t - 0.08f;
+            float x = sinf(2 * kPi * f * t) * 0.25f * expf(-tt / 0.05f) * std::min(1.0f, tt / 0.003f);
+            cue_->pcm[2 * i] = cue_->pcm[2 * i + 1] = x;
+        }
+        cue_->loaded = true;
+    }
     if (!rnn_) rnn_ = rnnoise_create(nullptr);
     if (p.myVoiceHz > 0) { vfx_.sh.learnedHz = p.myVoiceHz; vfx_.sh.learnedFrames = 400; }  // learned last time
     wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -495,6 +509,7 @@ void Engine::HouseLoop() {
         bool full = rescanNow_.exchange(false) || now - lastScan >= 2000;
         if (full) lastScan = now;
         UpdateApps(full);
+        ReplayHouse();
         LoadClips();
         WaitForSingleObject(quit_, 100);
     }
@@ -852,6 +867,7 @@ void Engine::AudioLoop() {
         if (now - lastHotkeyPoll_ >= 10) { lastHotkeyPoll_ = now; PollHotkeys(); }
         CaptureMic();
         CaptureApps();
+        ReplayCapture();
         RenderFriends();
         RenderMonitor();
         // finished soundboard voices
@@ -892,6 +908,7 @@ void Engine::PollHotkeys() {
         for (auto& a : apps) anyOn |= !a->mute;
         for (auto& a : apps) a->mute = anyOn;
     }
+    if (edges_[HK_CLIP_SAVE].Pressed(hk[HK_CLIP_SAVE]) && p.clipOn) SaveClipNow();
     if (edges_[HK_SB_STOP].Pressed(hk[HK_SB_STOP]))
         voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return !v.preview; }), voices_.end());
     for (auto& c : clips) {
@@ -905,7 +922,8 @@ void Engine::PollHotkeys() {
 #ifdef LOUDMIX_TEST_INSTANCE
 // Test copies only. LOUDMIX_TEST_MIC_WAV = a 48 kHz 16-bit mono WAV played in place of the mic (looped),
 // LOUDMIX_TEST_MIC_OUT = file that gets the processed mic as raw float32, LOUDMIX_TEST_VOICE_SCRIPT = "ms=voiceId;...".
-// Script ids "er:N" pick EARRAPE mode N and lock it on, "er:off" unlocks, "sb:N" plays soundboard clip N.
+// Script ids "er:N" pick EARRAPE mode N and lock it on, "er:off" unlocks, "sb:N" plays soundboard clip N,
+// "clip" saves a clip. LOUDMIX_TEST_CLIP_APP = the only exe that clipping may capture.
 // LOUDMIX_TEST_FRIENDS_OUT = file that gets the final friends mix as raw float32 stereo.
 static struct TestMic {
     std::vector<float> wav, buf;
@@ -936,7 +954,7 @@ static void TestMicInit() {
             const char* eq = strchr(p, '='); if (!eq) break;
             const char* semi = strchr(eq, ';');
             std::string id(eq + 1, semi ? semi : eq + 1 + strlen(eq + 1));
-            int code = id == "er:off" ? -200 : id.rfind("er:", 0) == 0 ? -100 - atoi(id.c_str() + 3)
+            int code = id == "clip" ? -400 : id == "er:off" ? -200 : id.rfind("er:", 0) == 0 ? -100 - atoi(id.c_str() + 3)
                      : id.rfind("sb:", 0) == 0 ? -300 - atoi(id.c_str() + 3) : vfx::VoiceIndex(id.c_str());
             g_tm.script.push_back({atof(p), code});
             if (!semi) break;
@@ -968,6 +986,7 @@ void Engine::CaptureMic() {
                 while (g_tm.at < g_tm.script.size() && ms >= g_tm.script[g_tm.at].first) {
                     int v = g_tm.script[g_tm.at++].second;
                     if (v >= 0) p.voice = v;
+                    else if (v == -400) SaveClipNow();
                     else if (v == -200) p.earrapeToggle = false;
                     else if (v <= -300) { size_t k = (size_t)(-300 - v); if (k < clips.size() && clips[k]->loaded) voices_.push_back(MakeVoice(clips[k], false)); }
                     else if (v <= -100) { p.earrapeStyle = -100 - v; p.earrapeToggle = true; }
@@ -1112,6 +1131,7 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
     p.talking = gate_.voice && open;
     micF_.PushMono(m, n);
     if (monitor_) micM_.PushMono(m, n);
+    if (ReplayTrack* rt = RTrack(RK_MIC)) rt->Write(m, n, 1, NowFrames());
     if (pk > p.micLevel) p.micLevel = pk;
     if (rawPk > p.micRaw) p.micRaw = rawPk;
 }
@@ -1236,6 +1256,7 @@ void Engine::RenderFriends() {
 
     memset(tmp, 0, sizeof(float) * 2 * n);
     MixClips(tmp, n, true);
+    if (ReplayTrack* rt = RTrack(RK_SOUNDBOARD)) rt->Write(tmp, n, 2, NowFrames() + (uint64_t)pad);
     float sbPk = PeakOf(tmp, n);
     if (sbPk > p.sbLevel) p.sbLevel = sbPk;
     MixRamp(mix, tmp, n, gSbF_, FaderGain(p.sbFriends));
@@ -1294,4 +1315,252 @@ void Engine::RenderMonitor() {
     if (FAILED(s->ren->GetBuffer((UINT32)n, &d))) { s->dead = true; return; }
     memcpy(d, mix, sizeof(float) * 2 * n);
     s->ren->ReleaseBuffer((UINT32)n, 0);
+}
+
+// ================================================================== clipping (instant replay)
+// Each source keeps the last N seconds (+8 s of slack) as 16-bit audio. Tracks line up by wall
+// clock: every write says when its audio ended, gaps become silence. Saving copies the window out
+// on the house thread and encodes one file per track on a worker thread.
+uint64_t Engine::NowFrames() { return (uint64_t)(Now100ns() * (kRate / 1e7)); }
+
+void ReplayTrack::Write(const float* src, int n, int srcCh, uint64_t endFrame) {
+    if (n <= 0 || cap == 0) return;
+    uint64_t start = endFrame >= (uint64_t)n ? endFrame - n : 0;
+    if (w == 0 || start > w + 2400 || start + 9600 < w) {  // first write, a gap over 50 ms, or 200 ms ahead
+        if (w && start > w) {
+            uint64_t z = std::min<uint64_t>(start - w, cap);
+            for (uint64_t f = start - z; f < start; f++) for (int c = 0; c < ch; c++) buf[(f % cap) * ch + c] = 0;
+        }
+        w = start;
+    }
+    float pk = 0;
+    for (int i = 0; i < n; i++) {
+        size_t at = (size_t)((w + i) % cap) * ch;
+        float l = 0, r = 0;
+        if (src) { l = src[i * srcCh]; r = srcCh > 1 ? src[i * srcCh + 1] : l; }
+        pk = std::max(pk, std::max(fabsf(l), fabsf(r)));
+        if (ch == 1) buf[at] = (int16_t)lrintf(Clamp(0.5f * (l + r), -1.0f, 1.0f) * 32767.0f);
+        else {
+            buf[at] = (int16_t)lrintf(Clamp(l, -1.0f, 1.0f) * 32767.0f);
+            buf[at + 1] = (int16_t)lrintf(Clamp(r, -1.0f, 1.0f) * 32767.0f);
+        }
+    }
+    w += n;
+    if (pk > 0.0005f) lastSound = w;
+    if (pk > level) level = pk;
+}
+
+void ReplayTrack::Read(uint64_t from, size_t n, uint64_t ws, float* out) const {
+    for (size_t i = 0; i < n; i++) {
+        uint64_t f = from + i;
+        float l = 0, r = 0;
+        if (cap && ws && f < ws && f + cap > ws) {
+            size_t at = (size_t)(f % cap) * ch;
+            l = buf[at] / 32768.0f;
+            r = ch > 1 ? buf[at + 1] / 32768.0f : l;
+        }
+        out[2 * i] = l;
+        out[2 * i + 1] = r;
+    }
+}
+
+ReplayTrack::~ReplayTrack() {
+    st.reset();
+    if (proc) CloseHandle(proc);
+}
+
+std::wstring Engine::ClipFolder() {
+    { LockS l(lock); if (!clipDir.empty()) return clipDir; }
+    PWSTR docs = nullptr;
+    std::wstring d;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs)) && docs) d = docs;
+    CoTaskMemFree(docs);
+    if (d.empty()) d = L".";
+    return d + L"\\Loudmix Clips";
+}
+
+std::vector<Engine::ReplayInfo> Engine::ReplayStatus() {
+    std::vector<ReplayInfo> out;
+    LockS l(lock);
+    for (auto& t : rt_) {
+        float lv = t->level.exchange(0.0f);
+        out.push_back({t->name, t->kind, lv, t->kind != RK_APP || (t->st && !t->st->dead)});
+    }
+    return out;
+}
+
+// audio thread: pull the app captures that feed replay tracks
+void Engine::ReplayCapture() {
+    for (auto& t : rt_) {
+        Stream* s = t->st.get();
+        if (!s || s->dead) continue;
+        for (int guard = 0; guard < 64; guard++) {
+            UINT32 n = 0;
+            if (FAILED(s->cap->GetNextPacketSize(&n))) { s->dead = true; break; }
+            if (!n) break;
+            BYTE* d = nullptr;
+            UINT32 fr = 0;
+            DWORD fl = 0;
+            UINT64 qpc = 0;
+            if (FAILED(s->cap->GetBuffer(&d, &fr, &fl, nullptr, &qpc))) { s->dead = true; break; }
+            uint64_t end = (uint64_t)((qpc ? (double)qpc : Now100ns()) * (kRate / 1e7)) + fr;
+            t->Write((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? nullptr : (const float*)d, (int)fr, 2, end);
+            s->cap->ReleaseBuffer(fr);
+        }
+    }
+}
+
+// house thread: keep the set of tracks in line with the settings and the running apps
+void Engine::ReplayHouse() {
+    std::vector<std::unique_ptr<ReplayTrack>> drop;  // freed outside the lock
+    const bool on = p.clipOn;
+    const int secs = Clamp(p.clipSeconds.load(), 5, 300);
+    if (!on || secs != rtSecs_) {
+        if (!rt_.empty()) { LockX l(lock); for (auto& t : rt_) drop.push_back(std::move(t)); rt_.clear(); }
+        rtOn_ = false;
+        rtSecs_ = secs;
+        if (!on) { clipReq_ = false; return; }
+    }
+    rtOn_ = true;
+    const size_t cap = (size_t)(secs + 8) * kRate;
+    auto make = [&](int kind, const std::wstring& key, const std::wstring& name, int ch) {
+        auto t = std::make_unique<ReplayTrack>();
+        t->kind = kind; t->key = key; t->name = name; t->ch = ch; t->cap = cap;
+        t->buf.assign(cap * ch, 0);
+        return t;
+    };
+    auto ensure = [&](int kind, bool want, const wchar_t* name, int ch) {
+        bool have = false;
+        { LockS l(lock); have = RTrack(kind) != nullptr; }
+        if (want && !have) { auto t = make(kind, L"", name, ch); LockX l(lock); rt_.push_back(std::move(t)); }
+        if (!want && have) {
+            LockX l(lock);
+            for (auto it = rt_.begin(); it != rt_.end(); ++it) if ((*it)->kind == kind) { drop.push_back(std::move(*it)); rt_.erase(it); break; }
+        }
+    };
+    ensure(RK_MIC, p.clipMic, L"You", 1);
+    ensure(RK_SOUNDBOARD, p.clipSb, L"Soundboard", 2);
+
+    const uint64_t nowF = NowFrames();
+    const DWORD now = GetTickCount();
+    if (now - rtScan_ >= 2000) {
+        rtScan_ = now;
+        // apps that closed: stop capturing; tracks with nothing left in the window go away
+        {
+            LockX l(lock);
+            for (auto it = rt_.begin(); it != rt_.end();) {
+                ReplayTrack* t = it->get();
+                if (t->kind != RK_APP) { ++it; continue; }
+                bool gone = (t->proc && WaitForSingleObject(t->proc, 0) == WAIT_OBJECT_0) || (t->st && t->st->dead);
+                if (gone || !p.clipApps) {
+                    Bury(t->st);
+                    if (t->proc) CloseHandle(t->proc);
+                    t->proc = nullptr;
+                    t->pid = 0;
+                }
+                bool stale = !t->st && (t->lastSound + cap < nowF);
+                if (!p.clipApps || stale) { drop.push_back(std::move(*it)); it = rt_.erase(it); }
+                else ++it;
+            }
+        }
+        if (p.clipApps) {
+            int count = 0;
+            { LockS l(lock); for (auto& t : rt_) count += t->kind == RK_APP; }
+            for (auto& a : ListAudioApps(false)) {
+                if (!a.playing || !a.pid) continue;
+#ifdef LOUDMIX_TEST_INSTANCE
+                if (const char* only = getenv("LOUDMIX_TEST_CLIP_APP"))
+                    if (_wcsicmp(a.exe.c_str(), FromUtf8(only).c_str())) continue;
+#endif
+                ReplayTrack* have = nullptr;
+                { LockS l(lock); for (auto& t : rt_) if (t->kind == RK_APP && t->key == a.exe) have = t.get(); }
+                if (have && have->st) continue;
+                if (!have && count >= 8) continue;  // at most 8 apps
+                std::unique_ptr<Stream> s;
+                if (IAudioClient* c = ActivateProcessLoopback(a.pid)) s = InitClient(c, true, true, 500000, "clip capture");
+                if (!s) continue;
+                HANDLE proc = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, a.pid);
+                std::wstring name = a.display.empty() ? a.exe : a.display;
+                if (have) {  // the app came back: same track, new capture
+                    LockX l(lock);
+                    have->st = std::move(s); have->pid = a.pid; have->proc = proc;
+                } else {
+                    auto t = make(RK_APP, a.exe, name, 2);
+                    t->st = std::move(s); t->pid = a.pid; t->proc = proc;
+                    LockX l(lock);
+                    rt_.push_back(std::move(t));
+                    count++;
+                }
+                Log("clip: capturing %s (pid %lu)", ToUtf8(a.exe).c_str(), a.pid);
+            }
+        }
+    }
+    if (clipReq_.exchange(false)) SaveReplay(clipAt_);
+}
+
+static std::wstring SafeFileName(std::wstring s) {
+    for (auto& c : s) if (wcschr(L"\\/:*?\"<>|", c) || c < 32) c = L'_';
+    while (!s.empty() && (s.back() == L'.' || s.back() == L' ')) s.pop_back();
+    return s.empty() ? L"Track" : s;
+}
+
+// house thread: copy the window out, then encode on a worker thread so nothing else waits
+void Engine::SaveReplay(uint64_t at) {
+    if (clipSaving) { Log("clip: still saving the last one"); return; }
+    const size_t len = (size_t)rtSecs_ * kRate;
+    const uint64_t from = at > len ? at - len : 0;
+    struct Out { std::wstring name; int kind; std::vector<float> pcm; };
+    auto outs = std::make_shared<std::vector<Out>>();
+    std::vector<std::pair<ReplayTrack*, uint64_t>> snap;
+    {
+        LockS l(lock);
+        for (auto& t : rt_) if (t->w && t->lastSound > from) snap.push_back({t.get(), t->w});
+    }
+    // the house thread owns the tracks, so they can't go away while we copy (the audio thread only
+    // writes newer frames than the window we read)
+    for (auto& sn : snap) {
+        Out o;
+        o.name = sn.first->name;
+        o.kind = sn.first->kind;
+        o.pcm.resize(len * 2);
+        sn.first->Read(from, len, sn.second, o.pcm.data());  // past the write position = silence
+        outs->push_back(std::move(o));
+    }
+    if (outs->empty()) { Log("clip: nothing was playing"); clipFails++; return; }
+    // the "saved" chime, in your headphones only
+    if (cue_) { LockX l(lock); if (voices_.size() < 32) voices_.push_back(MakeVoice(cue_, true)); }
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t nm[64];
+    swprintf(nm, 64, L"Clip %04d-%02d-%02d %02d-%02d-%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    std::wstring dir = ClipFolder() + L"\\" + nm;
+    const int secs = rtSecs_;
+    clipSaving = true;
+    std::thread([this, outs, dir, secs, nm = std::wstring(nm)] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+        std::string ini = "name=" + ToUtf8(nm) + "\nseconds=" + std::to_string(secs) + "\n";
+        int ok = 0, k = 1;
+        for (auto& o : *outs) {
+            std::wstring base = dir + L"\\" + std::to_wstring(k++) + L" " + SafeFileName(o.name);
+            std::wstring file;
+            if (EncodeAudioFile(base, o.pcm.data(), o.pcm.size() / 2, file)) {
+                ok++;
+                size_t sl = file.find_last_of(L'\\');
+                ini += "track=" + ToUtf8(file.substr(sl + 1)) + "|" + ToUtf8(o.name) + "|" + std::to_string(o.kind) + "\n";
+            }
+        }
+        if (ok) {
+            FILE* f = _wfopen((dir + L"\\clip.ini").c_str(), L"wb");
+            if (f) { fwrite(ini.data(), 1, ini.size(), f); fclose(f); }
+            { LockX l(lock); lastClip = dir; }
+            Log("clip: saved %d track(s) to %s", ok, ToUtf8(dir).c_str());
+            clipSaves++;
+        } else {
+            Log("clip: could not write %s", ToUtf8(dir).c_str());
+            clipFails++;
+        }
+        clipSaving = false;
+        CoUninitialize();
+    }).detach();
 }

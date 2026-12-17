@@ -7,7 +7,7 @@
 
 enum HotkeyId {
     HK_PTT, HK_PTM, HK_MUTE_TOGGLE, HK_EARRAPE_HOLD, HK_EARRAPE_TOGGLE, HK_VOICE_CYCLE,
-    HK_APPS_UP, HK_APPS_DOWN, HK_APPS_MUTE, HK_SB_STOP, HK_COUNT
+    HK_APPS_UP, HK_APPS_DOWN, HK_APPS_MUTE, HK_SB_STOP, HK_CLIP_SAVE, HK_COUNT
 };
 static constexpr int kMaxVoices = 64;  // room in the per-voice tweak tables (vfx::VoiceCount() is 41)
 enum MicMode { MM_ALWAYS, MM_PTT };
@@ -69,6 +69,29 @@ struct AppSource {
     ~AppSource();
 };
 
+// Instant replay (clipping): one rolling buffer per source, so a saved clip keeps every source on
+// its own track (you, the soundboard, and every app: Discord, the game, music...).
+enum ReplayKind { RK_MIC, RK_SOUNDBOARD, RK_APP };
+struct ReplayTrack {
+    int kind = RK_APP;
+    std::wstring key, name;  // key: the exe for apps
+    int ch = 2;              // samples per frame in buf
+    std::vector<int16_t> buf;
+    size_t cap = 0;          // frames
+    uint64_t w = 0;          // absolute frame (48 kHz since boot) of the next write; 0 = nothing yet
+    uint64_t lastSound = 0;  // absolute frame of the last write that wasn't silence
+    std::atomic<float> level{0};
+    // app capture (house thread opens/closes; audio thread reads)
+    DWORD pid = 0;
+    HANDLE proc = nullptr;
+    std::unique_ptr<Stream> st;
+    // n frames of src (srcCh 1 or 2, nullptr = silence) that end at absolute frame endFrame
+    void Write(const float* src, int n, int srcCh, uint64_t endFrame);
+    // stereo float frames [from, from + n) as of write position ws (unknown frames are silence)
+    void Read(uint64_t from, size_t n, uint64_t ws, float* out) const;
+    ~ReplayTrack();
+};
+
 struct Clip {
     std::wstring path, name;
     std::vector<float> pcm;  // 48 kHz stereo
@@ -118,6 +141,9 @@ struct Params {
     std::atomic<float> aiAmount{1.0f};
     std::atomic<float> pitchSemis{0};
     std::atomic<int>   earrapeStyle{ER_CLEAR};
+    // clipping (instant replay); off by default: nothing is kept in memory until it's turned on
+    std::atomic<bool>  clipOn{false}, clipMic{true}, clipApps{true}, clipSb{true};
+    std::atomic<int>   clipSeconds{30};
     std::atomic<int>   testState{TS_IDLE};
     std::atomic<float> testProgress{0};
     std::atomic<float> compGr{0}, aiVad{0};
@@ -162,6 +188,18 @@ public:
     void TestPlay();
     void TestStop() { p.testState = TS_IDLE; }
 
+    // clipping
+    void SaveClipNow() { clipAt_ = NowFrames(); clipReq_ = true; }
+    static uint64_t NowFrames();
+    std::wstring ClipFolder();            // where clips go (Documents\Loudmix Clips unless changed)
+    std::wstring clipDir;                 // guarded by lock; "" = default
+    std::atomic<int> clipSaves{0};        // bumps when a clip has been written
+    std::atomic<int> clipFails{0};
+    std::atomic<bool> clipSaving{false};
+    std::wstring lastClip;                // guarded by lock: folder of the newest clip
+    struct ReplayInfo { std::wstring name; int kind; float level; bool live; };
+    std::vector<ReplayInfo> ReplayStatus();  // the tracks being kept right now (for the UI)
+
     static std::vector<DevInfo> ListDevices(EDataFlow flow);
     // last ~85 ms of the processed mic, for the spectrum analyzer (lock-free, may tear: fine for a display)
     static constexpr int kSpecN = 4096;
@@ -201,6 +239,18 @@ private:
     MonoLimiter erLim_;
     int erStyle_ = -1;
     er::Chaos chaos_;
+    // clipping: tracks are guarded by lock (the audio thread writes them, the house thread owns them)
+    std::vector<std::unique_ptr<ReplayTrack>> rt_;
+    std::atomic<bool> clipReq_{false};
+    std::atomic<uint64_t> clipAt_{0};
+    int rtSecs_ = 0;
+    bool rtOn_ = false;
+    DWORD rtScan_ = 0;
+    std::shared_ptr<Clip> cue_;  // the little "saved" chime, in your headphones only
+    void ReplayHouse();
+    void ReplayCapture();
+    void SaveReplay(uint64_t at);
+    ReplayTrack* RTrack(int kind) { for (auto& t : rt_) if (t->kind == kind) return t.get(); return nullptr; }
     struct DenoiseState* rnn_ = nullptr;
     float rnIn_[480] = {}, rnOut_[480] = {}, rnTmp_[480] = {};
     int rnPos_ = 0;
@@ -247,6 +297,8 @@ std::wstring ExeDisplayName(const std::wstring& fullPath, const std::wstring& ex
 std::vector<ISimpleAudioVolume*> GetAppVolumes(IMMDeviceEnumerator* en, const std::wstring& exeLower, DWORD rootPid, bool* anyMuted);
 // decode.cpp
 bool DecodeAudioFile(const std::wstring& path, std::vector<float>& out, int maxSeconds);
+// writes 48 kHz stereo float as AAC (.m4a), or .wav if Windows has no AAC encoder; base has no extension
+bool EncodeAudioFile(const std::wstring& base, const float* stereo, size_t frames, std::wstring& written);
 // vbcable.cpp
 bool LaunchVbCableSetup(HWND owner, std::string& err);  // only in builds made with BUNDLE_VBCABLE=1
 bool VbCableBundled();                                  // true when the VB-CABLE pack is inside this exe

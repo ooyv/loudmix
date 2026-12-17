@@ -88,13 +88,15 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🔊 Earrape, nine ways</h3>
+      <h3>🔊 Earrape, eleven ways</h3>
       Its own page. Hold a button or hotkey to blast, or lock it on.
       <ul>
         <li><b>Clear</b>: brutally loud, but people can still understand your words</li>
         <li><b>Crunchy</b>: dirtier and heavier</li>
         <li><b>Destroyed</b>: maximum chaos</li>
         <li><b>Nuke</b>, <b>Air horn</b> and <b>Bass drop</b> open with a giant explosion, a stadium air horn or an 808 drop</li>
+        <li><b>System error</b>: error dings pile up until the PC "freezes", and more pop in while you talk</li>
+        <li><b>Siren</b>: wailing sirens and a piercing whistle, then your voice an octave up</li>
         <li><b>Deep fried</b>, <b>Glitch</b> and <b>Doom echo</b>: crushed, stuttering, or buried in a wall of echo</li>
       </ul>
     </td>
@@ -122,7 +124,17 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
     </td>
   </tr>
   <tr>
-    <td colspan="2" valign="top">
+    <td width="50%" valign="top">
+      <h3>🎬 Clips (instant replay)</h3>
+      Press one key and the last 15, 30, 60 or 120 seconds are saved. Off until you turn it on.
+      <ul>
+        <li>Every source gets its own track: your mic, the soundboard, and each app (Discord, the game, music...)</li>
+        <li>Pick later who's in the clip: mute or solo tracks, set their volume</li>
+        <li>Cut it in the app, then save it as a file or add it to your soundboard in one click</li>
+        <li>Saved as small .m4a files in Documents\Loudmix Clips</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
       <h3>⚡ Light and self-updating</h3>
       <ul>
         <li>One small exe (under 3 MB): under 1% CPU, about 70 MB RAM</li>

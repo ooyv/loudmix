@@ -1,7 +1,8 @@
 // Loudmix - the "chaos" EARRAPE modes (added in 1.8). Clear, Crunchy and Destroyed stay in
 // engine.cpp exactly as they were; everything here only runs for the newer modes.
 //
-// Some modes open with an intro blast (an explosion, an air horn, a bass drop). The intro
+// Some modes open with an intro blast (an explosion, an air horn, a bass drop, an error storm,
+// sirens). The intro
 // sounds are made once, in code, when the engine starts: no sound files ship with Loudmix.
 #pragma once
 #include "dsp.h"
@@ -10,13 +11,25 @@
 enum EarrapeStyle {
     ER_CLEAR, ER_CRUNCHY, ER_DESTROYED,                              // the originals (1.x)
     ER_NUKE, ER_AIRHORN, ER_BASSDROP, ER_FRIED, ER_GLITCH, ER_DOOM,  // chaos modes (1.8)
+    ER_SYSERR, ER_SIREN,                                             // more intros (1.9)
     ER_COUNT
 };
 static constexpr int kFirstChaos = ER_NUKE;
 
 namespace er {
 
-inline bool HasIntro(int style) { return style == ER_NUKE || style == ER_AIRHORN || style == ER_BASSDROP; }
+inline bool HasIntro(int style) {
+    return style == ER_NUKE || style == ER_AIRHORN || style == ER_BASSDROP || style == ER_SYSERR || style == ER_SIREN;
+}
+inline int IntroIndex(int style) {
+    switch (style) {
+        case ER_NUKE: return 0;
+        case ER_AIRHORN: return 1;
+        case ER_BASSDROP: return 2;
+        case ER_SYSERR: return 3;
+        default: return 4;  // ER_SIREN
+    }
+}
 
 struct Rng {
     uint32_t s = 0x9E3779B9u;
@@ -129,9 +142,93 @@ inline std::vector<float> MakeBassDrop() {
     return out;
 }
 
+// One "error ding": an original two-note falling chime (bell partials), not any real OS sound.
+inline void AddErrorDing(std::vector<float>& out, int at, float pitch, float gain) {
+    static const float notes[2] = {880.0f, 659.3f};  // A5 then E5
+    static const float parts[4][2] = {{1.0f, 1.0f}, {2.0f, 0.45f}, {3.0f, 0.18f}, {4.2f, 0.12f}};
+    const int len = (int)(0.42f * kRate), half = (int)(0.075f * kRate);
+    for (int i = 0; i < len && at + i < (int)out.size(); i++) {
+        float t = i / (float)kRate, x = 0;
+        for (int nIdx = 0; nIdx < 2; nIdx++) {
+            float tn = t - nIdx * half / (float)kRate;
+            if (tn < 0) continue;
+            float env = (1.0f - expf(-tn / 0.002f)) * expf(-tn / (nIdx ? 0.16f : 0.07f));
+            for (auto& p : parts) x += sinf(2.0f * kPi * notes[nIdx] * pitch * p[0] * tn) * p[1] * env;
+        }
+        out[at + i] += x * gain;
+    }
+}
+
+// System error: dings that speed up and pile on top of each other, climb in pitch, overload,
+// then the "PC froze" buzz: a tiny loop of the last 40 ms stuck on repeat, crushed.
+inline std::vector<float> MakeSystemError() {
+    const int n = (int)(3.0f * kRate);
+    std::vector<float> out(n, 0.0f);
+    float t = 0, gap = 0.3f, pitch = 1.0f;
+    int k = 0;
+    while (t < 1.95f) {
+        AddErrorDing(out, (int)(t * kRate), pitch, 0.5f + 0.04f * k);
+        t += gap;
+        gap = std::max(0.035f, gap * 0.8f);
+        pitch *= (k % 3 == 2) ? 1.12f : 1.03f;
+        k++;
+    }
+    for (int i = 0; i < (int)(2.05f * kRate); i++) {  // the overload grows as the dings stack up
+        float tt = i / (float)kRate;
+        out[i] = tanhf(out[i] * (1.5f + 4.0f * tt));
+    }
+    // freeze: loop 40 ms from just before 2.0 s, bitcrushed, for the rest of the intro
+    const int loop = (int)(0.04f * kRate), from = (int)(1.96f * kRate), start = (int)(2.05f * kRate);
+    for (int i = start; i < n; i++) {
+        float x = out[from + (i - start) % loop];
+        x = floorf(Clamp(x * 1.6f, -1.0f, 1.0f) * 5.0f + 0.5f) / 5.0f;
+        float tail = (float)(i - start) / (float)(n - start);
+        out[i] = x * (tail < 0.85f ? 1.0f : (1.0f - tail) / 0.15f);
+    }
+    Normalize(out, 1.0f);
+    FadeOut(out, 480);
+    return out;
+}
+
+// Sirens: a slow wail and a fast yelp on top of each other, getting louder, then a piercing
+// whistle that climbs past 4 kHz.
+inline std::vector<float> MakeSirens() {
+    const int n = (int)(3.1f * kRate);
+    std::vector<float> out(n);
+    double p1 = 0, p2 = 0, p3 = 0;
+    Biquad hp;
+    hp.HighPass(300.0f, 0.7f);
+    for (int i = 0; i < n; i++) {
+        float t = i / (float)kRate, x = 0;
+        if (t < 2.3f) {
+            float wail = 650.0f + 650.0f * (0.5f - 0.5f * cosf(2.0f * kPi * t / 1.15f));  // up and down every 1.15 s
+            float yelp = 900.0f + 700.0f * fabsf(fmodf(t * 7.0f, 2.0f) - 1.0f);         // fast triangle sweep
+            p1 += wail / kRate; p1 -= floor(p1);
+            p2 += yelp / kRate; p2 -= floor(p2);
+            float sq1 = p1 < 0.5 ? 1.0f : -1.0f, saw2 = (float)(2.0 * p2 - 1.0);
+            float swell = 0.55f + 0.45f * Clamp(t / 1.6f, 0.0f, 1.0f);
+            x = (sq1 * 0.55f + saw2 * 0.45f) * swell;
+        }
+        if (t > 2.1f) {  // the very high whistle, overlapping the end of the sirens
+            float tw = t - 2.1f;
+            float f = 3000.0f + 1800.0f * Clamp(tw / 0.5f, 0.0f, 1.0f);
+            p3 += f / kRate; p3 -= floor(p3);
+            float env = Clamp(tw / 0.05f, 0.0f, 1.0f);
+            x += (float)sin(2.0 * kPi * p3) * 1.1f * env + (p3 < 0.5 ? 0.25f : -0.25f) * env;
+        }
+        out[i] = Clamp(tanhf(hp.Run(x) * 2.6f) * 1.08f, -1.0f, 1.0f);
+    }
+    Normalize(out, 1.0f);
+    FadeOut(out, 1200);
+    return out;
+}
+
 // Per-mode voice wrecker. Run() is called for every mic sample while a chaos mode is picked.
 struct Chaos {
-    std::vector<float> intros[3];  // nuke, air horn, bass drop
+    std::vector<float> intros[5];  // nuke, air horn, bass drop, system error, sirens
+    std::vector<float> ding;       // one error ding, dropped into the voice now and then
+    size_t dingPos = SIZE_MAX;
+    int dingWait = 0;
     const float* intro = nullptr;
     size_t introLen = 0, introPos = 0;
     bool wasOn = false;
@@ -151,6 +248,10 @@ struct Chaos {
     int gMode = 0, gLeft = 0, gLen = 0, gCount = 0;
     double gStart = 0, gRead = 0, gSpeed = 1;
     Rng rng;
+    // siren: an octave-up pitch shifter (two crossfaded read heads on a short delay line)
+    std::vector<float> ps;
+    size_t pw = 0;
+    float pph = 0;
     // doom echo
     std::vector<float> db;
     size_t dw = 0;
@@ -160,6 +261,11 @@ struct Chaos {
         intros[0] = MakeExplosion();
         intros[1] = MakeAirHorn();
         intros[2] = MakeBassDrop();
+        intros[3] = MakeSystemError();
+        intros[4] = MakeSirens();
+        ding.assign((size_t)(0.45f * kRate), 0.0f);
+        AddErrorDing(ding, 0, 1.0f, 0.6f);
+        ps.assign(4096, 0.0f);
         gb.assign(65536, 0.0f);
         db.assign(65536, 0.0f);
     }
@@ -178,6 +284,8 @@ struct Chaos {
             case ER_BASSDROP: pres.Peak(2500.0f, 2.0f, 0.9f); bass.LowShelfQ(90.0f, 16.0f, 0.6f); break;
             case ER_FRIED:    pres.Peak(3200.0f, 10.0f, 0.7f); bass.LowShelfQ(150.0f, 6.0f, 0.7f); break;
             case ER_GLITCH:   pres.Peak(2800.0f, 5.0f, 0.9f); bass.LowShelfQ(130.0f, 6.0f, 0.7f); break;
+            case ER_SYSERR:   pres.Peak(3000.0f, 6.0f, 0.8f); bass.LowShelfQ(130.0f, 5.0f, 0.7f); break;
+            case ER_SIREN:    pres.Peak(3500.0f, 7.0f, 0.8f); bass.LowShelfQ(150.0f, -4.0f, 0.7f); break;
             default:          pres.Peak(2400.0f, 4.0f, 0.9f); bass.LowShelfQ(120.0f, 8.0f, 0.7f); break;
         }
         lp1.LowPass(320.0f, 0.7f); lp2.LowPass(320.0f, 0.7f);
@@ -185,6 +293,8 @@ struct Chaos {
         dLp.LowPass(3800.0f, 0.6f); dHp.HighPass(140.0f, 0.6f);
         subSign = 1; subEnv = 0; lastLp = 0; armed = true;
         held = 0; holdPh = 1;
+        dingPos = SIZE_MAX; dingWait = (int)(1.2f * kRate);
+        std::fill(ps.begin(), ps.end(), 0.0f); pw = 0; pph = 0;
         gMode = 0; gLeft = (int)(0.25f * kRate); gCount = 0; gSpeed = 1;
         std::fill(gb.begin(), gb.end(), 0.0f);
         std::fill(db.begin(), db.end(), 0.0f);
@@ -195,7 +305,7 @@ struct Chaos {
     inline float Run(float x, int s, float power, bool on, bool introOk) {
         if (s != style) SetStyle(s);
         if (on && !wasOn && HasIntro(s) && introOk) {
-            const auto& v = intros[s == ER_NUKE ? 0 : s == ER_AIRHORN ? 1 : 2];
+            const auto& v = intros[IntroIndex(s)];
             intro = v.data(); introLen = v.size(); introPos = 0;
         }
         wasOn = on;
@@ -255,6 +365,25 @@ struct Chaos {
                 y = tanhf(y * DbToLin(power * 0.6f));
                 return lim.Run(y * 1.05f, 0.98f);
             }
+            case ER_SYSERR: {  // crunchy, lightly crushed, and error dings pop in while you talk
+                x = pres.Run(bass.Run(x));
+                x = tanhf(x * DbToLin(power * 0.65f));
+                holdPh += 11000.0f / kRate;
+                if (holdPh >= 1.0f) { holdPh -= 1.0f; held = x; }
+                float y = floorf(held * 15.0f + 0.5f) / 15.0f;
+                if (dingPos < ding.size()) y += ding[dingPos++];
+                else if (fabsf(x) > 0.3f && --dingWait <= 0) {  // only while you're talking
+                    dingPos = 0;
+                    dingWait = (int)((1.5f + 2.0f * rng.Uni()) * kRate);
+                }
+                return lim.Run(y * 1.05f, 0.98f);
+            }
+            case ER_SIREN: {  // your voice an octave up, screaming
+                x = Octave(x);
+                x = pres.Run(bass.Run(x));
+                x = tanhf(x * DbToLin(power * 0.7f));
+                return lim.Run(x * 1.05f, 0.98f);
+            }
             case ER_DOOM: default: {
                 x = pres.Run(bass.Run(x));
                 float d = DoomFeed(x);
@@ -262,6 +391,28 @@ struct Chaos {
                 return lim.Run(y * 1.05f, 0.98f);
             }
         }
+    }
+
+    // ---- octave up: two read heads 20 ms apart sweep through a 40 ms window at double speed
+    inline float Octave(float x) {
+        const size_t m = ps.size() - 1;
+        const float W = 0.04f * kRate;
+        ps[pw & m] = x;
+        float y = 0;
+        for (int h = 0; h < 2; h++) {
+            float ph = pph + h * 0.5f;
+            if (ph >= 1.0f) ph -= 1.0f;
+            double pos = (double)pw - (double)(1.0f - ph) * W - 2.0;  // the delay shrinks: plays back twice as fast
+            double f = floor(pos);
+            size_t i = (size_t)(int64_t)f & m;
+            float fr = (float)(pos - f);
+            float s = ps[i] + (ps[(i + 1) & m] - ps[i]) * fr;
+            y += s * sinf(kPi * ph);  // each head fades out where it jumps
+        }
+        pph += 1.0f / W;
+        if (pph >= 1.0f) pph -= 1.0f;
+        pw++;
+        return y;
     }
 
     // ---- glitch

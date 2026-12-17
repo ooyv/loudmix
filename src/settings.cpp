@@ -33,7 +33,10 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
         o << "micId=" << ToUtf8(e.micId) << "\n";
         o << "friendsId=" << ToUtf8(e.friendsId) << "\n";
         o << "monitorId=" << ToUtf8(e.monitorId) << "\n";
+        o << "clipDir=" << ToUtf8(e.clipDir) << "\n";
     }
+    o << "clipOn=" << p.clipOn << "\nclipSeconds=" << p.clipSeconds << "\nclipMic=" << p.clipMic << "\nclipApps=" << p.clipApps
+      << "\nclipSb=" << p.clipSb << "\n";
     o << "micFriends=" << p.micFriends << "\nmicMe=" << p.micMe << "\nmicMute=" << p.micMute
       << "\nmicMode=" << p.micMode << "\nvoice=" << vfx::Voices()[std::max(0, std::min(p.voice.load(), vfx::VoiceCount() - 1))].id << "\nboostDb=" << p.boostDb << "\nbassDb=" << p.bassDb
       << "\ndistortion=" << p.distortion << "\nearrapePowerDb=" << p.earrapePowerDb << "\nearrapeApps=" << p.earrapeApps
@@ -95,6 +98,12 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         if (k == "micId") e.micId = FromUtf8(v);
         else if (k == "friendsId") e.friendsId = FromUtf8(v);
         else if (k == "monitorId") e.monitorId = FromUtf8(v);
+        else if (k == "clipDir") e.clipDir = FromUtf8(v);
+        else if (k == "clipOn") p.clipOn = I(v, 0) != 0;
+        else if (k == "clipSeconds") p.clipSeconds = std::max(5, std::min(I(v, 30), 300));
+        else if (k == "clipMic") p.clipMic = I(v, 1) != 0;
+        else if (k == "clipApps") p.clipApps = I(v, 1) != 0;
+        else if (k == "clipSb") p.clipSb = I(v, 1) != 0;
         else if (k == "micFriends") p.micFriends = F(v, 1);
         else if (k == "micMe") p.micMe = F(v, 0);
         else if (k == "micMute") p.micMute = I(v, 0) != 0;
