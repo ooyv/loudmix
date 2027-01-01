@@ -1817,7 +1817,7 @@ static const ErMode kErModes[ER_COUNT] = {
     {"Doom echo", "An echo that piles up into a wall of noise", "\xE2\x97\x8E", 0x4F8BFF},
     {"System error", "Error dings pile up until the PC freezes. More pop in while you talk", "\xEE\x9E\x83", 0x3A8DFF},
     {"Siren", "Wailing sirens and a piercing whistle, then you an octave up", "\xEE\x9E\x81", 0xFF2D55},
-    {"Fart", "You talk in farts, clearly. Real ones answer every sentence", "\xEE\x9D\x93", 0xA4C639},
+    {"Fart", "Your voice turns into a real fart, and people still understand you", "\xEE\x9D\x93", 0xA4C639},
 };
 static int CurErStyle() { return std::max(0, std::min(E->p.earrapeStyle.load(), ER_COUNT - 1)); }
 
@@ -1851,7 +1851,7 @@ static void ErTile(int i, float w, float h) {
     dl->AddText(ImVec2(tx, c.y - lh - S(1)), sel ? IM_COL32_WHITE : U32(Col::text), m.name);
     float nameW = ImGui::CalcTextSize(m.name).x;
     ImGui::PopFont();
-    if (er::HasIntro(i)) {  // a small badge: this one opens with a blast
+    if (er::HasIntro(i) && p.earrapeIntro) {  // a small badge: this one opens with a blast
         const char* b = "INTRO BLAST";
         ImGui::PushFont(g_fontBold, ImGui::GetStyle().FontSizeBase * 0.68f);
         ImVec2 bs = ImGui::CalcTextSize(b);
@@ -1911,6 +1911,11 @@ void DrawEarrape() {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Also blast app audio (music / game)");
+        ToggleSwitchA("##erintro", p.earrapeIntro);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Intro blast");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The loud opening of Nuke, Air horn, Bass drop, System error, Siren and Fart.\nOff: they go straight to your voice.");
         bool lock = p.earrapeToggle;
         ToggleSwitch("##erlock", &lock);
         p.earrapeToggle = lock;
@@ -1918,7 +1923,8 @@ void DrawEarrape() {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Lock on");
         ImGui::Dummy(ImVec2(0, S(4)));
-        if (er::HasIntro(style)) Dim("%s plays its intro blast once every time you press. Power above +30 dB keeps it at full blast.", m.name);
+        if (er::HasIntro(style) && !p.earrapeIntro) Dim("Intro blast is off: %s goes straight to your voice.", m.name);
+        else if (er::HasIntro(style)) Dim("%s plays its intro blast once every time you press. Power above +30 dB keeps it at full blast.", m.name);
         else Dim("Only your friends hear it, unless your own mic is turned up for you in the Mixer.");
         CardEnd();
         EndGrid();
@@ -1927,7 +1933,7 @@ void DrawEarrape() {
     CardBegin("##ermodes", nullptr);
     SmallCaps("CHAOS");
     ImGui::SameLine(0, S(8));
-    ImGui::TextColored(Col::dim, "the new ones. Six of them open with a blast");
+    ImGui::TextColored(Col::dim, p.earrapeIntro ? "the new ones. Six of them open with a blast" : "the new ones. Intro blasts are off");
     ErGrid(kFirstChaos, ER_COUNT);
     ImGui::Dummy(ImVec2(0, S(8)));
     SmallCaps("CLASSIC");

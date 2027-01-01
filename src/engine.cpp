@@ -1130,7 +1130,7 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
     const float power = p.earrapePowerDb;
     const bool erSmart = er && (style == ER_CLEAR || style == ER_CRUNCHY);
     const bool chaos = style >= kFirstChaos && style < ER_COUNT;
-    const bool introOk = !p.micMute;
+    const bool introOk = !p.micMute, wantIntro = p.earrapeIntro;
     const float erDrive = DbToLin(power * (style == ER_CLEAR ? 0.35f : 0.7f));
     const float agcAtk = Compressor::Coef(2.0f), agcRel = Compressor::Coef(150.0f), agcMk = DbToLin(22.0f);
 
@@ -1186,7 +1186,7 @@ void Engine::ProcessMicBlock(const float* in, int n, bool silent) {
             x = tanhf(x * erDrive);
             x = erLim_.Run(x * 1.05f, 0.98f);
         }
-        if (chaos) x = chaos_.Run(x, style, power, er, introOk);
+        if (chaos) x = chaos_.Run(x, style, power, er, introOk, wantIntro);
         m[i] = x;
         pk = std::max(pk, fabsf(x));
         spec[sw++ & (kSpecN - 1)] = x;

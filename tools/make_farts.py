@@ -1,9 +1,8 @@
 # Builds res/farts.bin, the real fart recordings behind the Fart EARRAPE mode.
 #   python tools/make_farts.py <folder with <freesound id>.mp3.f32 files: 48 kHz mono float32>
 # Every recording is CC0 (public domain) from freesound.org, found through openverse.org:
-#   643660 SnowFightStudios, 659934 Legand569, 727391 ihadtosignintodownload,
-#   728948 BipolarBad, 366267 albebotha2633
-# File: "FRT1", count, then per fart: kind (0 short, 1 long), sample count, IMA ADPCM at 24 kHz.
+#   643660 SnowFightStudios, 659934 Legand569
+# File: "FRT1", count, then per fart: kind (0 only in the intro, 1 steady: you talk through it), sample count, IMA ADPCM at 24 kHz.
 import json, struct, sys
 import numpy as np
 

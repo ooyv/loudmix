@@ -39,7 +39,7 @@ std::string SerializeSettings(Engine& e, const UiPrefs& ui) {
       << "\nclipSb=" << p.clipSb << "\n";
     o << "micFriends=" << p.micFriends << "\nmicMe=" << p.micMe << "\nmicMute=" << p.micMute
       << "\nmicMode=" << p.micMode << "\nvoice=" << vfx::Voices()[std::max(0, std::min(p.voice.load(), vfx::VoiceCount() - 1))].id << "\nboostDb=" << p.boostDb << "\nbassDb=" << p.bassDb
-      << "\ndistortion=" << p.distortion << "\nearrapePowerDb=" << p.earrapePowerDb << "\nearrapeApps=" << p.earrapeApps
+      << "\ndistortion=" << p.distortion << "\nearrapePowerDb=" << p.earrapePowerDb << "\nearrapeApps=" << p.earrapeApps << "\nearrapeIntro=" << p.earrapeIntro
       << "\ngateOn=" << p.gateOn << "\ngateDb=" << p.gateDb << "\nduckOn=" << p.duckOn << "\nduckDb=" << p.duckDb
       << "\nsbFriends=" << p.sbFriends << "\nsbMe=" << p.sbMe << "\nfriendsMaster=" << p.friendsMaster
       << "\nmeMaster=" << p.meMaster << "\nfriendsLimiter=" << p.friendsLimiter << "\nprotectEars=" << p.protectEars << "\nhideFromRecorders=" << p.hideFromRecorders
@@ -151,6 +151,7 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "distortion") p.distortion = F(v, 0);
         else if (k == "earrapePowerDb") p.earrapePowerDb = F(v, 30);
         else if (k == "earrapeApps") p.earrapeApps = I(v, 0) != 0;
+        else if (k == "earrapeIntro") p.earrapeIntro = I(v, 1) != 0;
         else if (k == "gateOn") p.gateOn = I(v, 1) != 0;
         else if (k == "gateDb") p.gateDb = F(v, -45);
         else if (k == "duckOn") p.duckOn = I(v, 1) != 0;

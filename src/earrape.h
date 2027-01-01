@@ -14,7 +14,7 @@ enum EarrapeStyle {
     ER_CLEAR, ER_CRUNCHY, ER_DESTROYED,                              // the originals (1.x)
     ER_NUKE, ER_AIRHORN, ER_BASSDROP, ER_FRIED, ER_GLITCH, ER_DOOM,  // chaos modes (1.8)
     ER_SYSERR, ER_SIREN,                                             // more intros (1.9)
-    ER_FART,                                                         // real farts (1.10)
+    ER_FART,                                                         // your voice is a fart (1.10)
     ER_COUNT
 };
 static constexpr int kFirstChaos = ER_NUKE;
@@ -303,19 +303,19 @@ struct Chaos {
     }
 
     // x: the mic sample after the normal chain. on: EARRAPE is held/locked. introOk: false while
-    // the mic is muted (a muted mic never blasts). power: the Power slider (10..40 dB).
-    inline float Run(float x, int s, float power, bool on, bool introOk) {
+    // the mic is muted (a muted mic never blasts). wantIntro: the Intro blast switch. power: the Power slider (10..40 dB).
+    inline float Run(float x, int s, float power, bool on, bool introOk, bool wantIntro) {
         if (s != style) SetStyle(s);
-        if (on && !wasOn && HasIntro(s) && introOk) {
+        if (!wantIntro) introPos = introLen;  // switched off: also stops one that is playing
+        if (on && !wasOn && HasIntro(s) && introOk && wantIntro) {
             const auto& v = intros[IntroIndex(s)];
             intro = v.data(); introLen = v.size(); introPos = 0;
         }
         if (on && !wasOn && s == ER_FART) fart.Reset();
         wasOn = on;
         float y = x;
-        if (on) y = Wreck(x, s, power, introOk);
+        if (on) y = Wreck(x, s, power);
         else if (s == ER_DOOM) y = x + DoomTail();
-        else if (s == ER_FART && fart.Playing()) y = Clamp(x + tanhf(fart.Tail(introOk) * DbToLin((power - 10.0f) * 0.5f)), -1.0f, 1.0f);  // let it finish
         if (IntroPlaying()) {
             float g = std::min(1.0f, DbToLin((power - 30.0f) * 0.5f));
             float in = introOk ? intro[introPos] * g : 0.0f;
@@ -325,7 +325,7 @@ struct Chaos {
         return y;
     }
 
-    inline float Wreck(float x, int s, float power, bool micOk) {
+    inline float Wreck(float x, int s, float power) {
         static const float agcAtk = Compressor::Coef(2.0f), agcRel = Compressor::Coef(150.0f), agcMk = DbToLin(22.0f);
         x = agc.Run(x, -34.0f, 8.0f, agcAtk, agcRel, agcMk);  // level the voice first (like Clear / Crunchy)
         x = hp.Run(x);
@@ -388,12 +388,10 @@ struct Chaos {
                 x = tanhf(x * DbToLin(power * 0.7f));
                 return lim.Run(x * 1.05f, 0.98f);
             }
-            case ER_FART: {  // you talk through a fart but stay readable, and real ones play in your pauses
+            case ER_FART: {  // your voice is a fart now, but people understand you
                 if (!fart.Ready()) return x;
-                float farts = 0;
-                x = pres.Run(bass.Run(fart.Run(x, micOk, farts)));
-                x = tanhf(x * DbToLin(power * 0.36f)) * 0.85f;  // gentle: hard clipping is what makes words unreadable
-                x += tanhf(farts * DbToLin((power - 10.0f) * 0.5f));  // the real ones stay out of the EQ: they're already perfect
+                x = pres.Run(bass.Run(fart.Run(x)));
+                x = tanhf(x * DbToLin(power * 0.25f)) * 2.2f;  // gentle: hard clipping is what makes words unreadable
                 return lim.Run(x * 1.05f, 0.98f);
             }
             case ER_DOOM: default: {

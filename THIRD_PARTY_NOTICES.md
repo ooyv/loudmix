@@ -494,6 +494,3 @@ License: CC0 1.0 (public domain, https://creativecommons.org/publicdomain/zero/1
 
 - SnowFightStudios: https://freesound.org/people/SnowFightStudios/sounds/643660/
 - Legand569: https://freesound.org/people/Legand569/sounds/659934/
-- ihadtosignintodownload: https://freesound.org/people/ihadtosignintodownload/sounds/727391/
-- BipolarBad: https://freesound.org/people/BipolarBad/sounds/728948/
-- albebotha2633: https://freesound.org/people/albebotha2633/sounds/366267/

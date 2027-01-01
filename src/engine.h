@@ -123,6 +123,7 @@ struct Params {
     std::atomic<bool>  earrapeToggle{false}, earrapeKeyHeld{false}, earrapeUiHeld{false};
     std::atomic<float> earrapePowerDb{30};
     std::atomic<bool>  earrapeApps{false};
+    std::atomic<bool>  earrapeIntro{true};  // modes like Nuke open with their intro blast
     std::atomic<bool>  gateOn{true};
     std::atomic<float> gateDb{-45};
     std::atomic<bool>  duckOn{true};
