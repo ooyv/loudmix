@@ -2,8 +2,9 @@
 // recordings (res/farts.bin, made by tools/make_farts.py), each played a little faster or slower
 // every time so you never hear the exact same one twice.
 //
-// FartVoice pushes your words through a long real fart (a vocoder), bleeps some of them out with a
-// short one, and answers every sentence with a big one.
+// FartVoice makes you talk in farts while every word stays clear: your voice goes through a long real
+// fart (a vocoder) and flaps along with it. The real ones play in your pauses and answer every
+// sentence, and get out of the way as soon as you speak again.
 #pragma once
 #include "dsp.h"
 #include <vector>
@@ -83,7 +84,7 @@ struct FartPlayer {
 };
 
 struct FartVoice {
-    static constexpr int kB = 18, kPoly = 3;
+    static constexpr int kB = 26, kPoly = 3;
     FartBank bank;
     std::vector<float> loop;  // the long farts joined into one endless fart: this is what you talk through
     Biquad m1[kB], m2[kB], c1[kB], c2[kB];
@@ -93,8 +94,10 @@ struct FartVoice {
     Rng rng;
     FartPlayer pl[kPoly];
     int recent[6] = {-1, -1, -1, -1, -1, -1}, ri = 0;
-    float env = 0, mute = 1, bleep = 0, tail = 1;
-    int bleepN = 0, tailN = 0, wait = 0, late = 0, talkN = 0, quietN = 0;
+    Biquad hi1, hi2;
+    float fl = 0, flm = 0.1f;  // how open the fart is right now, and on average
+    float env = 0, mute = 1, tail = 1, room = 1;
+    int tailN = 0, late = 0, talkN = 0, quietN = 0;
     bool talking = false, answered = true;
 
     static void BandPass(Biquad& b, float fc, float q) {  // 0 dB at the peak
@@ -107,7 +110,7 @@ struct FartVoice {
         const size_t xf = 1200;  // 50 ms crossfades
         for (int k : bank.big_) {
             const auto& v = bank.f[(size_t)k].pcm;
-            if (v.size() < 26000) continue;  // only the long steady ones
+            if (v.size() < 26000 || k == 22) continue;  // only the long steady ones (22 has gaps, and gaps eat words)
             const size_t from = 1500, to = v.size() - 4000;
             const size_t at = loop.size() >= xf ? loop.size() - xf : 0;
             const bool join = loop.size() >= xf;
@@ -124,14 +127,16 @@ struct FartVoice {
 
     void Reset() {
         for (int i = 0; i < kB; i++) {
-            float fc = 130.0f * powf(7800.0f / 130.0f, i / (float)(kB - 1));
-            for (Biquad* b : {&m1[i], &m2[i], &c1[i], &c2[i]}) { *b = Biquad(); BandPass(*b, fc, 3.6f); }
+            float fc = 110.0f * powf(8200.0f / 110.0f, i / (float)(kB - 1));
+            for (Biquad* b : {&m1[i], &m2[i], &c1[i], &c2[i]}) { *b = Biquad(); BandPass(*b, fc, 5.0f); }
             me[i] = 0; ce[i] = 0.1f;
         }
         for (auto& p : pl) p.pcm = nullptr;
-        env = 0; bleep = 0; tail = 1; bleepN = tailN = late = talkN = quietN = 0;
+        hi1 = Biquad(); hi2 = Biquad();
+        hi1.HighPass(2200.0f, 0.7f); hi2.HighPass(2200.0f, 0.7f);
+        fl = 0; flm = 0.1f;
+        env = 0; tail = 1; tailN = late = talkN = quietN = 0;
         talking = false; answered = true;
-        wait = (int)(0.3f * kRate);
     }
     // returns how long it lasts, in samples
     int Play(bool big, float slow, float fast, float gain) {
@@ -156,8 +161,9 @@ struct FartVoice {
     inline float Farts(bool ok) {
         mute += ((ok ? 1.0f : 0.0f) - mute) * 0.01f;
         float y = 0;
+        room += ((talking ? 0.04f : 1.0f) - room) * 0.0008f;  // your words come first
         for (auto& p : pl) y += p.Run();
-        return y * mute;
+        return y * mute * room;
     }
     // after you let go: the last one gets 0.8 s to finish, then it fades
     inline float Tail(bool ok) {
@@ -169,38 +175,32 @@ struct FartVoice {
 
     // x: your voice, already leveled. farts: the real ones, to be mixed in on top
     inline float Run(float x, bool ok, float& farts) {
-        static const float meA = Compressor::Coef(2.0f), meR = Compressor::Coef(22.0f), ceC = Compressor::Coef(45.0f), envR = Compressor::Coef(35.0f);
+        static const float meA = Compressor::Coef(2.0f), meR = Compressor::Coef(12.0f), ceC = Compressor::Coef(25.0f), envR = Compressor::Coef(35.0f);
         const float a = fabsf(x);
         env = a > env ? a : a + (env - a) * envR;
         if (env > 0.10f) {
             if (!talking) {
                 talking = true;
-                spTo = rng.In(0.75f, 1.45f);  // every bit of speech gets its own fart pitch
+                spTo = rng.In(0.75f, 1.3f);  // every bit of speech gets its own fart pitch
                 if (quietN > (int)(0.5f * kRate)) talkN = 0;
             }
             quietN = 0; answered = false; late = 0;
         } else if (env < 0.05f) talking = false;
         if (talking) {
             talkN++;
-            if (--wait <= 0) {  // bleeped out, like a swear word on TV
-                bleepN = (int)(Play(false, 0.8f, 1.3f, 1.0f) * 0.8f);
-                wait = bleepN + (int)(rng.In(0.25f, 0.9f) * kRate);
-            }
         } else {
             quietN++;
-            if (!answered && quietN > (int)(0.15f * kRate)) {  // you finished a sentence: a big one answers
+            if (quietN == (int)(0.2f * kRate) && talkN > (int)(0.3f * kRate)) Play(false, 0.85f, 1.3f, 0.9f);  // a short pause: a short one
+            if (!answered && quietN > (int)(0.45f * kRate)) {  // you finished a sentence: a big one answers
                 answered = true;
                 if (talkN > (int)(0.35f * kRate)) {
                     const int len = Play(true, 0.75f, 1.1f, 1.15f);
                     talkN = 0;
-                    wait = (int)(0.5f * kRate);
                     if (rng.Uni() < 0.45f) late = len + (int)(rng.In(0.25f, 0.6f) * kRate);
                 }
             }
             if (late > 0 && --late == 0) Play(false, 1.3f, 1.7f, 0.7f);  // and one shy little one, too late
         }
-        if (bleepN > 0) bleepN--;
-        bleep += ((bleepN > 0 ? 1.0f : 0.0f) - bleep) * 0.004f;
         sp += (spTo - sp) * 0.0004f;
         const float car = FartPlayer::At(loop, lp, true) + 0.03f * rng.Bi();  // the extra air makes S and T sounds
         lp += 0.5 * sp;
@@ -215,7 +215,12 @@ struct FartVoice {
         }
         farts = Farts(ok);
         const float open = std::min(1.0f, env / 0.06f);  // room noise is not speech: don't let it buzz
-        return (y * 0.9f + x * 0.45f) * open * open * (1.0f - 0.92f * bleep);
+        const float ca = fabsf(car);
+        fl = ca > fl ? ca + (fl - ca) * 0.9f : ca + (fl - ca) * 0.994f;  // each flap of the fart
+        flm += (fl - flm) * 0.0006f;
+        const float flap = std::min(1.8f, fl / (flm + 0.01f));
+        const float z = x * (0.1f + 0.9f * flap * flap), hi = hi2.Run(hi1.Run(x));
+        return (y * 0.7f + z * 0.6f + hi * 0.4f) * open * open;  // the fart, you flapping, and your crisp S and T
     }
 
     // The opening: three big ones at once the moment you press, a machine gun, and one last squeak.

@@ -286,7 +286,7 @@ struct Chaos {
             case ER_GLITCH:   pres.Peak(2800.0f, 5.0f, 0.9f); bass.LowShelfQ(130.0f, 6.0f, 0.7f); break;
             case ER_SYSERR:   pres.Peak(3000.0f, 6.0f, 0.8f); bass.LowShelfQ(130.0f, 5.0f, 0.7f); break;
             case ER_SIREN:    pres.Peak(3500.0f, 7.0f, 0.8f); bass.LowShelfQ(150.0f, -4.0f, 0.7f); break;
-            case ER_FART:     pres.Peak(2200.0f, 6.0f, 0.7f); bass.LowShelfQ(110.0f, -3.0f, 0.7f); break;
+            case ER_FART:     pres.Peak(2500.0f, 3.0f, 0.6f); bass.LowShelfQ(220.0f, -3.0f, 0.7f); break;
             default:          pres.Peak(2400.0f, 4.0f, 0.9f); bass.LowShelfQ(120.0f, 8.0f, 0.7f); break;
         }
         lp1.LowPass(320.0f, 0.7f); lp2.LowPass(320.0f, 0.7f);
@@ -388,11 +388,11 @@ struct Chaos {
                 x = tanhf(x * DbToLin(power * 0.7f));
                 return lim.Run(x * 1.05f, 0.98f);
             }
-            case ER_FART: {  // you talk through a fart, short ones bleep you out, big ones answer you
+            case ER_FART: {  // you talk through a fart but stay readable, and real ones play in your pauses
                 if (!fart.Ready()) return x;
                 float farts = 0;
                 x = pres.Run(bass.Run(fart.Run(x, micOk, farts)));
-                x = tanhf(x * DbToLin(power * 0.5f)) * 0.85f;
+                x = tanhf(x * DbToLin(power * 0.36f)) * 0.85f;  // gentle: hard clipping is what makes words unreadable
                 x += tanhf(farts * DbToLin((power - 10.0f) * 0.5f));  // the real ones stay out of the EQ: they're already perfect
                 return lim.Run(x * 1.05f, 0.98f);
             }

@@ -1817,7 +1817,7 @@ static const ErMode kErModes[ER_COUNT] = {
     {"Doom echo", "An echo that piles up into a wall of noise", "\xE2\x97\x8E", 0x4F8BFF},
     {"System error", "Error dings pile up until the PC freezes. More pop in while you talk", "\xEE\x9E\x83", 0x3A8DFF},
     {"Siren", "Wailing sirens and a piercing whistle, then you an octave up", "\xEE\x9E\x81", 0xFF2D55},
-    {"Fart", "Real farts. They bleep out your words and answer every sentence", "\xEE\x9D\x93", 0xA4C639},
+    {"Fart", "You talk in farts, clearly. Real ones answer every sentence", "\xEE\x9D\x93", 0xA4C639},
 };
 static int CurErStyle() { return std::max(0, std::min(E->p.earrapeStyle.load(), ER_COUNT - 1)); }
 

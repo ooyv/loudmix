@@ -97,7 +97,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
         <li><b>Nuke</b>, <b>Air horn</b> and <b>Bass drop</b> open with a giant explosion, a stadium air horn or an 808 drop</li>
         <li><b>System error</b>: error dings pile up until the PC "freezes", and more pop in while you talk</li>
         <li><b>Siren</b>: wailing sirens and a piercing whistle, then your voice an octave up</li>
-        <li><b>Fart</b>: a giant real fart, then you talk through one. Real recorded farts bleep out your words and answer every sentence</li>
+        <li><b>Fart</b>: a giant real fart, then you talk in farts and people still understand you. Real recorded farts answer every sentence</li>
         <li><b>Deep fried</b>, <b>Glitch</b> and <b>Doom echo</b>: crushed, stuttering, or buried in a wall of echo</li>
       </ul>
     </td>
