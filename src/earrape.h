@@ -1,17 +1,20 @@
 // Loudmix - the "chaos" EARRAPE modes (added in 1.8). Clear, Crunchy and Destroyed stay in
 // engine.cpp exactly as they were; everything here only runs for the newer modes.
 //
+// Fart uses real recordings (see fart.h).
 // Some modes open with an intro blast (an explosion, an air horn, a bass drop, an error storm,
-// sirens). The intro
-// sounds are made once, in code, when the engine starts: no sound files ship with Loudmix.
+// sirens, a fart). The intro
+// sounds are made once, in code, when the engine starts.
 #pragma once
 #include "dsp.h"
+#include "fart.h"
 #include <vector>
 
 enum EarrapeStyle {
     ER_CLEAR, ER_CRUNCHY, ER_DESTROYED,                              // the originals (1.x)
     ER_NUKE, ER_AIRHORN, ER_BASSDROP, ER_FRIED, ER_GLITCH, ER_DOOM,  // chaos modes (1.8)
     ER_SYSERR, ER_SIREN,                                             // more intros (1.9)
+    ER_FART,                                                         // real farts (1.10)
     ER_COUNT
 };
 static constexpr int kFirstChaos = ER_NUKE;
@@ -19,7 +22,7 @@ static constexpr int kFirstChaos = ER_NUKE;
 namespace er {
 
 inline bool HasIntro(int style) {
-    return style == ER_NUKE || style == ER_AIRHORN || style == ER_BASSDROP || style == ER_SYSERR || style == ER_SIREN;
+    return style == ER_NUKE || style == ER_AIRHORN || style == ER_BASSDROP || style == ER_SYSERR || style == ER_SIREN || style == ER_FART;
 }
 inline int IntroIndex(int style) {
     switch (style) {
@@ -27,16 +30,10 @@ inline int IntroIndex(int style) {
         case ER_AIRHORN: return 1;
         case ER_BASSDROP: return 2;
         case ER_SYSERR: return 3;
-        default: return 4;  // ER_SIREN
+        case ER_SIREN: return 4;
+        default: return 5;  // ER_FART
     }
 }
-
-struct Rng {
-    uint32_t s = 0x9E3779B9u;
-    inline uint32_t Next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
-    inline float Uni() { return (Next() >> 8) * (1.0f / 16777216.0f); }  // 0..1
-    inline float Bi() { return Uni() * 2.0f - 1.0f; }                    // -1..1
-};
 
 inline void Normalize(std::vector<float>& v, float peak) {
     float m = 0;
@@ -225,7 +222,7 @@ inline std::vector<float> MakeSirens() {
 
 // Per-mode voice wrecker. Run() is called for every mic sample while a chaos mode is picked.
 struct Chaos {
-    std::vector<float> intros[5];  // nuke, air horn, bass drop, system error, sirens
+    std::vector<float> intros[6];  // nuke, air horn, bass drop, system error, sirens, fart
     std::vector<float> ding;       // one error ding, dropped into the voice now and then
     size_t dingPos = SIZE_MAX;
     int dingWait = 0;
@@ -252,17 +249,20 @@ struct Chaos {
     std::vector<float> ps;
     size_t pw = 0;
     float pph = 0;
+    FartVoice fart;
     // doom echo
     std::vector<float> db;
     size_t dw = 0;
     Biquad dLp, dHp;
 
-    void Init() {
+    void Init(const uint8_t* farts, size_t fartsLen) {  // the recordings for Fart (res/farts.bin)
         intros[0] = MakeExplosion();
         intros[1] = MakeAirHorn();
         intros[2] = MakeBassDrop();
         intros[3] = MakeSystemError();
         intros[4] = MakeSirens();
+        fart.Init(farts, fartsLen);
+        intros[5] = fart.MakeIntro();
         ding.assign((size_t)(0.45f * kRate), 0.0f);
         AddErrorDing(ding, 0, 1.0f, 0.6f);
         ps.assign(4096, 0.0f);
@@ -286,11 +286,13 @@ struct Chaos {
             case ER_GLITCH:   pres.Peak(2800.0f, 5.0f, 0.9f); bass.LowShelfQ(130.0f, 6.0f, 0.7f); break;
             case ER_SYSERR:   pres.Peak(3000.0f, 6.0f, 0.8f); bass.LowShelfQ(130.0f, 5.0f, 0.7f); break;
             case ER_SIREN:    pres.Peak(3500.0f, 7.0f, 0.8f); bass.LowShelfQ(150.0f, -4.0f, 0.7f); break;
+            case ER_FART:     pres.Peak(2200.0f, 6.0f, 0.7f); bass.LowShelfQ(110.0f, -3.0f, 0.7f); break;
             default:          pres.Peak(2400.0f, 4.0f, 0.9f); bass.LowShelfQ(120.0f, 8.0f, 0.7f); break;
         }
         lp1.LowPass(320.0f, 0.7f); lp2.LowPass(320.0f, 0.7f);
         sub1.LowPass(150.0f, 0.7f); sub2.LowPass(150.0f, 0.7f);
         dLp.LowPass(3800.0f, 0.6f); dHp.HighPass(140.0f, 0.6f);
+        fart.Reset();
         subSign = 1; subEnv = 0; lastLp = 0; armed = true;
         held = 0; holdPh = 1;
         dingPos = SIZE_MAX; dingWait = (int)(1.2f * kRate);
@@ -308,10 +310,12 @@ struct Chaos {
             const auto& v = intros[IntroIndex(s)];
             intro = v.data(); introLen = v.size(); introPos = 0;
         }
+        if (on && !wasOn && s == ER_FART) fart.Reset();
         wasOn = on;
         float y = x;
-        if (on) y = Wreck(x, s, power);
+        if (on) y = Wreck(x, s, power, introOk);
         else if (s == ER_DOOM) y = x + DoomTail();
+        else if (s == ER_FART && fart.Playing()) y = Clamp(x + tanhf(fart.Tail(introOk) * DbToLin((power - 10.0f) * 0.5f)), -1.0f, 1.0f);  // let it finish
         if (IntroPlaying()) {
             float g = std::min(1.0f, DbToLin((power - 30.0f) * 0.5f));
             float in = introOk ? intro[introPos] * g : 0.0f;
@@ -321,7 +325,7 @@ struct Chaos {
         return y;
     }
 
-    inline float Wreck(float x, int s, float power) {
+    inline float Wreck(float x, int s, float power, bool micOk) {
         static const float agcAtk = Compressor::Coef(2.0f), agcRel = Compressor::Coef(150.0f), agcMk = DbToLin(22.0f);
         x = agc.Run(x, -34.0f, 8.0f, agcAtk, agcRel, agcMk);  // level the voice first (like Clear / Crunchy)
         x = hp.Run(x);
@@ -382,6 +386,14 @@ struct Chaos {
                 x = Octave(x);
                 x = pres.Run(bass.Run(x));
                 x = tanhf(x * DbToLin(power * 0.7f));
+                return lim.Run(x * 1.05f, 0.98f);
+            }
+            case ER_FART: {  // you talk through a fart, short ones bleep you out, big ones answer you
+                if (!fart.Ready()) return x;
+                float farts = 0;
+                x = pres.Run(bass.Run(fart.Run(x, micOk, farts)));
+                x = tanhf(x * DbToLin(power * 0.5f)) * 0.85f;
+                x += tanhf(farts * DbToLin((power - 10.0f) * 0.5f));  // the real ones stay out of the EQ: they're already perfect
                 return lim.Run(x * 1.05f, 0.98f);
             }
             case ER_DOOM: default: {
