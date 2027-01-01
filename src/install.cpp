@@ -155,7 +155,10 @@ bool InstallIfNeeded() {
     if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, kMutex)) { CloseHandle(m); return false; }
 
     SHCreateDirectoryExW(nullptr, inst.c_str(), nullptr);
-    if (FileVersion(target) <= FileVersion(exe)) {
+    // 1.10.0 to 1.10.2 were taken back: this version replaces them although its number is lower
+    const unsigned long long have = FileVersion(target), v110 = (1ull << 48) | (10ull << 32);
+    const bool takenBack = have >= v110 && have <= (v110 | (2ull << 16 | 0xFFFF));
+    if (have <= FileVersion(exe) || takenBack) {
         if (!CopyFileW(exe.c_str(), target.c_str(), FALSE)) return false;  // can't install: just run from here
     }
     // settings: the ini next to this exe (or the roaming fallback) moves along

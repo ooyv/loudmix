@@ -1817,7 +1817,6 @@ static const ErMode kErModes[ER_COUNT] = {
     {"Doom echo", "An echo that piles up into a wall of noise", "\xE2\x97\x8E", 0x4F8BFF},
     {"System error", "Error dings pile up until the PC freezes. More pop in while you talk", "\xEE\x9E\x83", 0x3A8DFF},
     {"Siren", "Wailing sirens and a piercing whistle, then you an octave up", "\xEE\x9E\x81", 0xFF2D55},
-    {"Fart", "Your voice turns into a real fart, and people still understand you", "\xEE\x9D\x93", 0xA4C639},
 };
 static int CurErStyle() { return std::max(0, std::min(E->p.earrapeStyle.load(), ER_COUNT - 1)); }
 
@@ -1915,7 +1914,7 @@ void DrawEarrape() {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Intro blast");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The loud opening of Nuke, Air horn, Bass drop, System error, Siren and Fart.\nOff: they go straight to your voice.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The loud opening of Nuke, Air horn, Bass drop, System error and Siren.\nOff: they go straight to your voice.");
         bool lock = p.earrapeToggle;
         ToggleSwitch("##erlock", &lock);
         p.earrapeToggle = lock;
@@ -1933,7 +1932,7 @@ void DrawEarrape() {
     CardBegin("##ermodes", nullptr);
     SmallCaps("CHAOS");
     ImGui::SameLine(0, S(8));
-    ImGui::TextColored(Col::dim, p.earrapeIntro ? "the new ones. Six of them open with a blast" : "the new ones. Intro blasts are off");
+    ImGui::TextColored(Col::dim, p.earrapeIntro ? "the new ones. Five of them open with a blast" : "the new ones. Intro blasts are off");
     ErGrid(kFirstChaos, ER_COUNT);
     ImGui::Dummy(ImVec2(0, S(8)));
     SmallCaps("CLASSIC");

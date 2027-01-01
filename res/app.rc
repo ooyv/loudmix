@@ -4,12 +4,10 @@
 // VB-CABLE pack (id 200) - only in builds made with BUNDLE_VBCABLE=1, see build.sh
 #include "../build/bundle.rc"
 201 RCDATA "../THIRD_PARTY_NOTICES.md"
-// Real recordings for the Fart EARRAPE mode (CC0), made by tools/make_farts.py
-202 RCDATA "farts.bin"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,10,2,0
-PRODUCTVERSION 1,10,2,0
+FILEVERSION 1,9,2,0
+PRODUCTVERSION 1,9,2,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -18,9 +16,9 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "Loudmix virtual audio mixer"
-      VALUE "FileVersion", "1.10.2"
+      VALUE "FileVersion", "1.9.2"
       VALUE "ProductName", "Loudmix"
-      VALUE "ProductVersion", "1.10.2"
+      VALUE "ProductVersion", "1.9.2"
       VALUE "OriginalFilename", "Loudmix.exe"
       VALUE "LegalCopyright", "(c) 2026 ooyv. Made with Claude (Anthropic). VB-CABLE is (c) VB-Audio Software"
     END

@@ -88,7 +88,7 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🔊 Earrape, twelve ways</h3>
+      <h3>🔊 Earrape, eleven ways</h3>
       Its own page. Hold a button or hotkey to blast, or lock it on.
       <ul>
         <li><b>Clear</b>: brutally loud, but people can still understand your words</li>
@@ -98,7 +98,6 @@ Loudmix sits between your apps and your voice chat. You choose what goes in, how
         <li><b>Intro blast switch</b>: turn the openings off and go straight to your voice</li>
         <li><b>System error</b>: error dings pile up until the PC "freezes", and more pop in while you talk</li>
         <li><b>Siren</b>: wailing sirens and a piercing whistle, then your voice an octave up</li>
-        <li><b>Fart</b>: your voice turns into a real fart that follows your pitch and loudness, and people still understand you</li>
         <li><b>Deep fried</b>, <b>Glitch</b> and <b>Doom echo</b>: crushed, stuttering, or buried in a wall of echo</li>
       </ul>
     </td>
@@ -265,7 +264,7 @@ Public builds don't contain VB-CABLE. `BUNDLE_VBCABLE=1` puts the driver pack, f
 | Folder | Contents |
 |---|---|
 | `src/` | the app: `engine.cpp` (audio engine), `ui.cpp` (interface), `updater.cpp` and more |
-| `res/` | icon, manifest, version info, fart recordings |
+| `res/` | icon, manifest, version info |
 | `tools/` | icon, README art and license notice generators |
 | `docs/` | README images |
 | `third_party/` | Dear ImGui and RNNoise (Zig and VB-CABLE are not included) |
@@ -289,7 +288,6 @@ Public builds don't contain VB-CABLE. `BUNDLE_VBCABLE=1` puts the driver pack, f
 | [RNNoise](https://github.com/xiph/rnnoise) by Jean-Marc Valin, Xiph.Org, Mozilla and Amazon (includes [KISS FFT](https://github.com/mborgerding/kissfft) by Mark Borgerding) | AI noise removal | BSD-3-Clause |
 | [LLVM libc++, libc++abi, libunwind](https://libcxx.llvm.org) | The C++ standard library | Apache-2.0 with LLVM exception |
 | [mingw-w64](https://www.mingw-w64.org) runtime | Windows startup code and headers | ZPL-2.1 |
-| Real fart recordings by SnowFightStudios and Legand569 on [Freesound](https://freesound.org), found through [Openverse](https://openverse.org) | The Fart earrape mode | CC0 (public domain) |
 
 ### Works with
 

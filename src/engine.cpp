@@ -275,9 +275,7 @@ bool Engine::Start() {
     tmp_.assign(kMaxBlock * 2, 0);
     mono_.assign(kMaxBlock, 0);
     test_.assign((size_t)kRate * 8, 0.0f);
-    HRSRC fr = FindResourceW(nullptr, MAKEINTRESOURCEW(202), MAKEINTRESOURCEW(10) /*RT_RCDATA*/);
-    HGLOBAL fg = fr ? LoadResource(nullptr, fr) : nullptr;
-    chaos_.Init(fg ? (const uint8_t*)LockResource(fg) : nullptr, fr ? SizeofResource(nullptr, fr) : 0);  // makes the EARRAPE intro sounds (explosion, air horn, bass drop, ...)
+    chaos_.Init();  // makes the EARRAPE intro sounds (explosion, air horn, bass drop, ...)
     if (!cue_) {
         cue_ = std::make_shared<Clip>();
         const int n = (int)(0.2f * kRate);

@@ -1,6 +1,6 @@
 // Loudmix - self-updater
 // 1. GET https://api.github.com/repos/<repo>/releases/latest
-// 2. If tag_name is newer than APP_VERSION, offer the "Loudmix.exe" asset.
+// 2. If tag_name is newer than APP_RELEASE, offer the "Loudmix.exe" asset.
 // 3. Download it, check its SHA-256 against the release's published digest (GitHub's asset
 //    "digest" field, or a Loudmix.exe.sha256 asset). No digest or a mismatch = no install.
 // 4. Rename the running exe to Loudmix.exe.old, put the new one in its place, restart.
@@ -225,7 +225,7 @@ DWORD WINAPI CheckThread(LPVOID arg) {
             }
         }
     if (tag.empty()) { SetState(UP_ERROR, "The latest release has no version tag"); return 0; }
-    if (CompareVersions(tag, APP_VERSION) <= 0) {
+    if (CompareVersions(tag, APP_RELEASE) <= 0) {
         LockX l(g_lock);
         g_st.state = UP_LATEST;
         g_st.latest = tag;

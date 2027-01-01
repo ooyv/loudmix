@@ -178,7 +178,10 @@ void LoadSettings(Engine& e, UiPrefs& ui) {
         else if (k == "aiOn") p.aiOn = I(v, 0) != 0;
         else if (k == "aiAmount") p.aiAmount = F(v, 1);
         else if (k == "pitchSemis") p.pitchSemis = F(v, 0);
-        else if (k == "earrapeStyle") p.earrapeStyle = std::max(0, std::min(I(v, 0), ER_COUNT - 1));
+        else if (k == "earrapeStyle") {  // a mode this version doesn't have: back to Clear
+            const int st = I(v, 0);
+            p.earrapeStyle = st >= 0 && st < ER_COUNT ? st : ER_CLEAR;
+        }
         else if (k == "theme") ui.theme = I(v, 0);
         else if (k == "currentPreset") ui.currentPreset = v;
         else if (k == "presetModified") ui.presetModified = I(v, 0) != 0;

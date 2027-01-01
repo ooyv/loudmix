@@ -21,7 +21,10 @@
 
 #define APP_NAME     "Loudmix"
 #define APP_NAME_W   L"Loudmix"
-#define APP_VERSION  "1.10.2"
+#define APP_VERSION  "1.9.2"
+// The release tag this build is published under. Normally the same as APP_VERSION. 1.9.2 takes back 1.10.0 to
+// 1.10.2, so its tag is v1.10.3: that way those versions update to it. The next release must be 1.10.4 or higher.
+#define APP_RELEASE  "1.10.3"
 
 static constexpr int   kRate     = 48000;   // engine sample rate
 static constexpr int   kMaxBlock = 16384;   // max frames processed per render call

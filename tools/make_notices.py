@@ -36,18 +36,6 @@ VB-CABLE is not part of Loudmix and not open source: users install it from VB-Au
 VB-CABLE is donationware, all participations are welcome (www.vb-cable.com).
 """
 
-FOOTER = """
----
-
-## Fart recordings
-
-The Fart EARRAPE mode uses real recordings from https://freesound.org, found through https://openverse.org.
-License: CC0 1.0 (public domain, https://creativecommons.org/publicdomain/zero/1.0/). No credit is required, but thank you:
-
-- SnowFightStudios: https://freesound.org/people/SnowFightStudios/sounds/643660/
-- Legand569: https://freesound.org/people/Legand569/sounds/659934/
-"""
-
 
 def main():
     out = [HEADER]
@@ -57,7 +45,6 @@ def main():
             path = f if os.path.isabs(f) else os.path.join(ROOT, f)
             text = open(path, encoding="utf-8", errors="replace").read().strip("\n")
             out.append("\n```text\n" + text.replace("```", "'''") + "\n```\n")
-    out.append(FOOTER)
     dst = os.path.join(ROOT, "THIRD_PARTY_NOTICES.md")
     with open(dst, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("".join(out))
